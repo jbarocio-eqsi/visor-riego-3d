@@ -5,8 +5,9 @@ export default defineConfig({
   plugins: [
     viteStaticCopy({
       targets: ["Workers", "ThirdParty", "Assets", "Widgets"].map((folder) => ({
-        src: `node_modules/cesium/Build/Cesium/${folder}`,
-        dest: "cesium",
+        src: `node_modules/cesium/Build/Cesium/${folder}/**/*`,
+        dest: `cesium/${folder}`,
+        rename: { stripBase: 5 },
       })),
     }),
   ],

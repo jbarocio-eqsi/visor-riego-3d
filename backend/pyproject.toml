@@ -17,6 +17,7 @@ dependencies = [
     "rasterio",
     "rio-cogeo",
     "rio-tiler",
+    "alembic",
 ]
 
 [dependency-groups]

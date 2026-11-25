@@ -17,6 +17,10 @@ class RasterWithoutCRS(ValueError):
     """Raised when the source raster has no coordinate reference system."""
 
 
+class RasterCRSWithoutEPSG(ValueError):
+    """Raised when the source raster CRS has no matching EPSG code."""
+
+
 def to_cog(src: Path, dst: Path) -> RasterInfo:
     with rasterio.open(src) as dataset:
         crs = dataset.crs
@@ -25,9 +29,11 @@ def to_cog(src: Path, dst: Path) -> RasterInfo:
 
         epsg = crs.to_epsg()
         if epsg is None:
-            raise ValueError(f"Raster CRS has no EPSG code: {src}")
+            raise RasterCRSWithoutEPSG(
+                "El sistema de coordenadas del ráster no tiene código EPSG"
+            )
 
         bounds_wgs84 = transform_bounds(crs, "EPSG:4326", *dataset.bounds)
 
-    cog_translate(str(src), str(dst), cog_profiles.get("deflate"))
+    cog_translate(str(src), str(dst), cog_profiles.get("deflate"), quiet=True)
     return RasterInfo(epsg=epsg, bounds_wgs84=bounds_wgs84)

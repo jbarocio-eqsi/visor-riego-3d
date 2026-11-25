@@ -29,6 +29,10 @@ def make_geotiff():
         size=(100, 100),
         pixel=1.0,
         crs=True,
+        bands=3,
+        dtype="uint8",
+        nodata=None,
+        crs_value=None,
     ) -> Path:
         width, height = size
         with rasterio.open(
@@ -37,13 +41,14 @@ def make_geotiff():
             driver="GTiff",
             width=width,
             height=height,
-            count=3,
-            dtype="uint8",
-            photometric="RGB",
+            count=bands,
+            dtype=dtype,
+            nodata=nodata,
+            photometric="RGB" if bands == 3 else "MINISBLACK",
             transform=from_origin(*origin, pixel, pixel),
-            crs=f"EPSG:{epsg}" if crs else None,
+            crs=(crs_value or f"EPSG:{epsg}") if crs else None,
         ) as dataset:
-            dataset.write(np.zeros((3, height, width), dtype=np.uint8))
+            dataset.write(np.zeros((bands, height, width), dtype=dtype))
         return path
 
     return factory

@@ -29,6 +29,10 @@ sudo chown 10001:10001 data
 docker compose up -d --build
 ```
 
+Si omites `mkdir -p data` y `sudo chown 10001:10001 data`, Docker crea `data/` con el usuario `root` como propietario y el backend falla con errores de permisos.
+
+El puerto TCP 8000 de WebODM debe ser accesible desde la red puente de Docker. Configura el firewall del servidor para permitir ese tráfico.
+
 Abre `http://<servidor>:8080` desde la red local. En el servidor, verifica el servicio con `curl http://localhost:8080/api/health`. La respuesta esperada es `{"status":"ok"}`.
 
 ## Flujo de uso

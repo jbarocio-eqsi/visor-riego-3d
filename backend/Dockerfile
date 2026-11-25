@@ -4,6 +4,7 @@ FROM python:3.13-slim
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
@@ -13,6 +14,5 @@ RUN groupadd --gid 10001 visor \
     && mkdir -p /app/data \
     && chown visor:visor /app/data
 
-RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
 USER visor
 CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

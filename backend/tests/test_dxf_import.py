@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from app.design import dxf_import
 from app.design.dxf_import import EmptyDesign, dxf_to_geojson
 
 
@@ -93,3 +94,91 @@ def test_empty_dxf_raises(tmp_path, make_dxf):
 def test_feet_units_warning(tmp_path, make_dxf):
     path = make_dxf(tmp_path / "feet.dxf", lambda msp, doc: _line(msp), insunits=2)
     assert "unidades" in dxf_to_geojson(path, 32614).warnings
+
+
+def test_non_finite_coordinates_skipped(tmp_path, make_dxf):
+    def build(msp, doc):
+        msp.add_line((500000, 2000000), (1e12, 2000100))
+        _line(msp)
+
+    path = make_dxf(tmp_path / "invalid-coordinates.dxf", build)
+    result = dxf_to_geojson(path, 32614)
+    assert len(result.geojson["features"]) == 1
+    assert result.summary["skipped"]["coordenadas_invalidas"] == 1
+    assert "coordenadas_invalidas" in result.warnings
+    json.dumps(result.geojson, allow_nan=False)
+
+
+def test_entity_conversion_error_counted(tmp_path, make_dxf, monkeypatch):
+    def build(msp, doc):
+        msp.add_line((500100, 2000000), (500100, 2000100))
+        _line(msp)
+
+    original = dxf_import._entity_geometry
+
+    def convert(entity):
+        if entity.dxftype() == "LINE" and entity.dxf.start.x == 500100:
+            raise ValueError("corrupt LINE")
+        return original(entity)
+
+    monkeypatch.setattr(dxf_import, "_entity_geometry", convert)
+    path = make_dxf(tmp_path / "corrupt-entity.dxf", build)
+    result = dxf_to_geojson(path, 32614)
+    assert result.summary["skipped"]["error_LINE"] == 1
+    assert len(result.geojson["features"]) == 1
+
+
+def test_circle_and_arc_flattened(tmp_path, make_dxf):
+    def build(msp, doc):
+        msp.add_circle((500000, 2000000), radius=100)
+        msp.add_arc((500000, 2000000), radius=100, start_angle=0, end_angle=90)
+
+    path = make_dxf(tmp_path / "curves.dxf", build)
+    circle, arc = dxf_to_geojson(path, 32614).geojson["features"]
+    assert circle["geometry"]["type"] == "Polygon"
+    ring = circle["geometry"]["coordinates"][0]
+    assert len(ring) > 8
+    assert ring[0] == ring[-1]
+    assert arc["geometry"]["type"] == "LineString"
+
+
+def test_hatch_outer_boundary(tmp_path, make_dxf):
+    def build(msp, doc):
+        hatch = msp.add_hatch()
+        hatch.paths.add_polyline_path(
+            [(500000, 2000000), (500100, 2000000), (500100, 2000100), (500000, 2000100)],
+            is_closed=True,
+        )
+
+    path = make_dxf(tmp_path / "hatch.dxf", build)
+    feature = dxf_to_geojson(path, 32614).geojson["features"][0]
+    assert feature["geometry"]["type"] == "Polygon"
+    assert feature["properties"]["kind"] == "area"
+    ring = feature["geometry"]["coordinates"][0]
+    assert len(ring) == 5
+    assert ring[0] == ring[-1]
+
+
+def test_mtext_plain_text(tmp_path, make_dxf):
+    def build(msp, doc):
+        msp.add_mtext(
+            r"{\PLínea 1}",
+            dxfattribs={"insert": (500000, 2000000)},
+        )
+
+    path = make_dxf(tmp_path / "mtext.dxf", build)
+    feature = dxf_to_geojson(path, 32614).geojson["features"][0]
+    assert feature["properties"]["texto"] == "\nLínea 1"
+
+
+def test_true_color_used(tmp_path, make_dxf):
+    def build(msp, doc):
+        msp.add_line(
+            (500000, 2000000),
+            (500000, 2000100),
+            dxfattribs={"true_color": 0x112233},
+        )
+
+    path = make_dxf(tmp_path / "true-color.dxf", build)
+    feature = dxf_to_geojson(path, 32614).geojson["features"][0]
+    assert feature["properties"]["color"] == "#112233"

@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 from collections import Counter
 from dataclasses import dataclass
 from itertools import pairwise
@@ -9,6 +10,7 @@ import ezdxf
 from ezdxf.colors import aci2rgb, int2rgb
 from ezdxf.path import from_hatch, make_path
 from pyproj import Transformer
+from pyproj.exceptions import ProjError
 
 _CURVE_TYPES = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE"}
 _FLATTENING_DISTANCE = 0.05
@@ -28,8 +30,6 @@ class EmptyDesign(ValueError):
 def _color(aci, true_color=None):
     if true_color is not None:
         red, green, blue = int2rgb(true_color)
-    elif aci == 7:
-        return "#ffffff"
     else:
         red, green, blue = aci2rgb(aci)
     return f"#{red:02x}{green:02x}{blue:02x}"
@@ -92,35 +92,51 @@ def dxf_to_geojson(path: Path, source_epsg: int) -> ImportResult:
     bbox = None
 
     for entity in doc.modelspace():
-        converted = _entity_geometry(entity)
-        if converted is None:
-            skipped[entity.dxftype()] += 1
+        dxftype = entity.dxftype()
+        try:
+            converted = _entity_geometry(entity)
+            if converted is None:
+                skipped[dxftype] += 1
+                continue
+            geometry_type, kind, vertices, extra = converted
+            source_coordinates = [(point.x, point.y) for point in vertices]
+            try:
+                coordinates = [list(transformer.transform(x, y)) for x, y in source_coordinates]
+            except ProjError:
+                skipped["coordenadas_invalidas"] += 1
+                continue
+            if not all(math.isfinite(value) for point in coordinates for value in point):
+                skipped["coordenadas_invalidas"] += 1
+                continue
+            if geometry_type == "Polygon" and coordinates and coordinates[0] != coordinates[-1]:
+                coordinates.append(coordinates[0])
+            if len(coordinates) < {"Point": 1, "LineString": 2, "Polygon": 4}[geometry_type]:
+                skipped[dxftype] += 1
+                continue
+
+            name = entity.dxf.layer
+            handle = entity.dxf.handle
+            aci = entity.dxf.color
+            true_color = entity.dxf.get("true_color")
+            layer_summary = layers.get(name)
+            if layer_summary is None:
+                layer = doc.layers.get(name) if name in doc.layers else None
+                layer_color = (
+                    _color(layer.color, layer.dxf.get("true_color")) if layer else _color(7)
+                )
+                layer_summary = {"nombre": name, "color": layer_color, "n": 0}
+            color = (
+                layer_summary["color"]
+                if true_color is None and aci in (0, 256)
+                else _color(aci, true_color)
+            )
+        # Corrupt entities in real DXF files must not abort the import.
+        except Exception:  # noqa: BLE001
+            skipped[f"error_{dxftype}"] += 1
             continue
 
-        geometry_type, kind, vertices, extra = converted
-        coordinates = [list(transformer.transform(point.x, point.y)) for point in vertices]
-        if geometry_type == "Polygon" and coordinates and coordinates[0] != coordinates[-1]:
-            coordinates.append(coordinates[0])
-        if len(coordinates) < {"Point": 1, "LineString": 2, "Polygon": 4}[geometry_type]:
-            skipped[entity.dxftype()] += 1
-            continue
-
-        name = entity.dxf.layer
-        if name not in layers:
-            layer = doc.layers.get(name) if name in doc.layers else None
-            layer_color = _color(layer.color, layer.dxf.get("true_color")) if layer else _color(7)
-            layers[name] = {"nombre": name, "color": layer_color, "n": 0}
-        layer_summary = layers[name]
+        layers[name] = layer_summary
         layer_summary["n"] += 1
-
-        aci = entity.dxf.color
-        true_color = entity.dxf.get("true_color")
-        color = (
-            layer_summary["color"]
-            if true_color is None and aci in (0, 256)
-            else _color(aci, true_color)
-        )
-
         for lon, lat in coordinates:
             if bbox is None:
                 bbox = [lon, lat, lon, lat]
@@ -145,7 +161,7 @@ def dxf_to_geojson(path: Path, source_epsg: int) -> ImportResult:
                     "kind": kind,
                     "capa": name,
                     "color": color,
-                    "handle": entity.dxf.handle,
+                    "handle": handle,
                     **extra,
                 },
             }
@@ -154,6 +170,9 @@ def dxf_to_geojson(path: Path, source_epsg: int) -> ImportResult:
 
     if not features:
         raise EmptyDesign("El archivo DXF no contiene geometrías compatibles.")
+
+    if skipped["coordenadas_invalidas"]:
+        warnings.append("coordenadas_invalidas")
 
     return ImportResult(
         geojson={"type": "FeatureCollection", "features": features},

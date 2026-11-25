@@ -1,0 +1,167 @@
+﻿import json
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from enum import IntEnum
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+FULL_TASK_OPTIONS = {"dsm": True, "dtm": True}
+
+
+class TaskStatus(IntEnum):
+    QUEUED = 10
+    RUNNING = 20
+    FAILED = 30
+    COMPLETED = 40
+    CANCELED = 50
+
+
+@dataclass
+class TaskInfo:
+    id: int
+    project: int
+    name: str | None
+    status: TaskStatus | None
+    running_progress: float
+    available_assets: list[str]
+    last_error: str | None
+    processing_time: int
+    images_count: int
+
+    @classmethod
+    def _from_json(cls, data: dict[str, Any]) -> "TaskInfo":
+        status = data.get("status")
+        return cls(
+            id=data["id"],
+            project=data["project"],
+            name=data.get("name"),
+            status=TaskStatus(status) if status is not None else None,
+            running_progress=data.get("running_progress", 0.0),
+            available_assets=data.get("available_assets", []),
+            last_error=data.get("last_error"),
+            processing_time=data.get("processing_time", 0),
+            images_count=data.get("images_count", 0),
+        )
+
+
+class WebODMError(Exception):
+    pass
+
+
+class WebODMClient:
+    def __init__(
+        self,
+        base_url: str,
+        username: str,
+        password: str,
+        http: httpx.Client | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._credentials = {"username": username, "password": password}
+        self._http = http if http is not None else httpx.Client()
+        self._owns_http = http is None
+        self._token: str | None = None
+
+    def close(self) -> None:
+        if self._owns_http:
+            self._http.close()
+
+    @staticmethod
+    def _check_response(response: httpx.Response) -> None:
+        if response.status_code >= 400:
+            response.read()
+            raise WebODMError(f"HTTP {response.status_code}: {response.text}")
+
+    def _authenticate(self) -> str:
+        response = self._http.post(
+            f"{self._base_url}/api/token-auth/", data=self._credentials
+        )
+        self._check_response(response)
+        token = response.json()["token"]
+        self._token = token
+        return token
+
+    @contextmanager
+    def _request(
+        self, method: str, path: str, **kwargs: Any
+    ) -> Iterator[httpx.Response]:
+        token = self._token or self._authenticate()
+        url = f"{self._base_url}{path}"
+        for attempt in range(2):
+            with self._http.stream(
+                method, url, headers={"Authorization": f"JWT {token}"}, **kwargs
+            ) as response:
+                if response.status_code != 401 or attempt == 1:
+                    self._check_response(response)
+                    yield response
+                    return
+            token = self._authenticate()
+
+    def _json(self, method: str, path: str, **kwargs: Any) -> Any:
+        with self._request(method, path, **kwargs) as response:
+            response.read()
+            return response.json()
+
+    def create_project(self, name: str) -> int:
+        return self._json("POST", "/api/projects/", data={"name": name})["id"]
+
+    def list_projects(self) -> list[dict]:
+        return self._json("GET", "/api/projects/")
+
+    def list_tasks(self, project_id: int) -> list[TaskInfo]:
+        tasks = self._json("GET", f"/api/projects/{project_id}/tasks/")
+        return [TaskInfo._from_json(task) for task in tasks]
+
+    def create_task(
+        self,
+        project_id: int,
+        images: list[Path],
+        options: dict[str, object],
+        gcp: Path | None = None,
+        name: str | None = None,
+    ) -> int:
+        data = {
+            "options": json.dumps(
+                [{"name": key, "value": value} for key, value in options.items()],
+                separators=(",", ":"),
+            )
+        }
+        if name is not None:
+            data["name"] = name
+        paths = images if gcp is None else [*images, gcp]
+        with ExitStack() as stack:
+            files = [
+                ("images", (path.name, stack.enter_context(path.open("rb"))))
+                for path in paths
+            ]
+            result = self._json(
+                "POST", f"/api/projects/{project_id}/tasks/", data=data, files=files
+            )
+        return result["id"]
+
+    def get_task(self, project_id: int, task_id: int) -> TaskInfo:
+        data = self._json("GET", f"/api/projects/{project_id}/tasks/{task_id}/")
+        return TaskInfo._from_json(data)
+
+    def download_asset(
+        self, project_id: int, task_id: int, asset: str, dest: Path
+    ) -> Path:
+        path = f"/api/projects/{project_id}/tasks/{task_id}/download/{quote(asset, safe='')}"
+        with self._request("GET", path) as response:
+            temporary_path: Path | None = None
+            try:
+                with NamedTemporaryFile(dir=dest.parent, delete=False) as file:
+                    temporary_path = Path(file.name)
+                    for chunk in response.iter_bytes():
+                        file.write(chunk)
+                temporary_path.replace(dest)
+            finally:
+                if temporary_path is not None:
+                    temporary_path.unlink(missing_ok=True)
+        return dest
+

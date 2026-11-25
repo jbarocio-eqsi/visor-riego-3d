@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api import designs
 from app.models import DesignVersion
 
 
@@ -60,6 +61,32 @@ def test_import_design_versions_and_fetch_geojson(client, ready_project_url, tmp
         ).one()
         digest = sha256((directory / "ortho.tif").read_bytes()).hexdigest()
         assert design.base_ref == f"upload:{digest}"
+
+
+def test_design_import_integrity_error_returns_409(
+    client, ready_project_url, tmp_path, make_dxf, monkeypatch
+):
+    url = f"{ready_project_url}/designs"
+    first = make_dxf(tmp_path / "first.dxf", add_line)
+    with first.open("rb") as source:
+        response = client.post(url, files={"file": source})
+
+    assert response.status_code == 201
+    version = response.json()["version"]
+    project = client.get(ready_project_url).json()
+    directory = tmp_path / "projects" / str(project["id"]) / "designs"
+    original = {path.name: path.read_bytes() for path in directory.iterdir()}
+    assert set(original) == {f"v{version}.dxf", f"v{version}.geojson"}
+
+    monkeypatch.setattr(designs, "next_design_version", lambda _session, _project_id: version)
+    second = make_dxf(tmp_path / "second.dxf", add_line)
+    with second.open("rb") as source:
+        response = client.post(url, files={"file": source})
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Otra importación está en curso, reintenta"}
+    assert client.get(ready_project_url).json() == project
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == original
 
 
 def test_import_design_outside_ortho(client, ready_project_url, tmp_path, make_dxf):

@@ -1,4 +1,7 @@
+from hashlib import sha256
+
 import mercantile
+from rio_cogeo.cogeo import cog_validate
 
 
 def test_create_and_read_project(client):
@@ -49,8 +52,8 @@ def test_upload_ortho_with_optional_surfaces(client, tmp_path, make_geotiff):
     assert uploaded["assets"] == {"ortho": True, "dsm": True, "dtm": True}
     directory = tmp_path / "projects" / str(project["id"])
     assert (directory / "ortho.tif").is_file()
-    assert (directory / "dsm.tif").read_bytes() == dsm.read_bytes()
-    assert (directory / "dtm.tif").read_bytes() == dtm.read_bytes()
+    assert cog_validate(directory / "dsm.tif")[0] is True
+    assert cog_validate(directory / "dtm.tif")[0] is True
 
 
 def test_upload_without_crs_preserves_project_and_ortho(client, tmp_path, make_geotiff):
@@ -76,6 +79,76 @@ def test_upload_without_crs_preserves_project_and_ortho(client, tmp_path, make_g
     assert client.get(url).json() == uploaded
     assert (directory / "ortho.tif").read_bytes() == original
     assert list(directory.glob("*.tif")) == [directory / "ortho.tif"]
+
+
+def test_upload_invalid_dsm_rejected(client, tmp_path, make_geotiff):
+    project = client.post("/api/projects", json={"name": "Parcela"}).json()
+    url = f"/api/projects/{project['id']}"
+    ortho = make_geotiff(tmp_path / "input.tif")
+    with ortho.open("rb") as source:
+        response = client.post(
+            f"{url}/ortho", files={"file": source, "dsm": ("invalid.tif", b"invalid")}
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "No se pudo leer el ráster"}
+    assert client.get(url).json() == project
+    directory = tmp_path / "projects" / str(project["id"])
+    assert not (directory / "ortho.tif").exists()
+    assert not (directory / "dsm.tif").exists()
+
+
+def test_replacement_upload_clears_omitted_surfaces(client, tmp_path, make_geotiff):
+    project = client.post("/api/projects", json={"name": "Parcela"}).json()
+    url = f"/api/projects/{project['id']}/ortho"
+    ortho = make_geotiff(tmp_path / "input.tif")
+    dsm = make_geotiff(tmp_path / "surface.tif", bands=1)
+    dtm = make_geotiff(tmp_path / "terrain.tif", bands=1)
+    with ortho.open("rb") as source, dsm.open("rb") as surface, dtm.open("rb") as terrain:
+        response = client.post(url, files={"file": source, "dsm": surface, "dtm": terrain})
+
+    assert response.status_code == 200
+    assert response.json()["assets"] == {"ortho": True, "dsm": True, "dtm": True}
+    directory = tmp_path / "projects" / str(project["id"])
+    assert (directory / "dsm.tif").is_file()
+    assert (directory / "dtm.tif").is_file()
+
+    with ortho.open("rb") as source:
+        response = client.post(url, files={"file": source})
+
+    assert response.status_code == 200
+    assert response.json()["assets"] == {"ortho": True, "dsm": False, "dtm": False}
+    assert (directory / "ortho.tif").is_file()
+    assert not (directory / "dsm.tif").exists()
+    assert not (directory / "dtm.tif").exists()
+
+
+def test_failed_replacement_keeps_previous_files(client, tmp_path, make_geotiff):
+    project = client.post("/api/projects", json={"name": "Parcela"}).json()
+    url = f"/api/projects/{project['id']}"
+    ortho = make_geotiff(tmp_path / "input.tif")
+    dsm = make_geotiff(tmp_path / "surface.tif", bands=1)
+    with ortho.open("rb") as source, dsm.open("rb") as surface:
+        response = client.post(f"{url}/ortho", files={"file": source, "dsm": surface})
+
+    assert response.status_code == 200
+    uploaded = response.json()
+    assert uploaded["assets"] == {"ortho": True, "dsm": True, "dtm": False}
+    directory = tmp_path / "projects" / str(project["id"])
+    ortho_digest = sha256((directory / "ortho.tif").read_bytes()).hexdigest()
+    dsm_bytes = (directory / "dsm.tif").read_bytes()
+    replacement = make_geotiff(tmp_path / "replacement.tif", origin=(500100, 2000100))
+    with replacement.open("rb") as source:
+        response = client.post(
+            f"{url}/ortho", files={"file": source, "dtm": ("invalid.tif", b"invalid")}
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "No se pudo leer el ráster"}
+    assert client.get(url).json() == uploaded
+    assert sha256((directory / "ortho.tif").read_bytes()).hexdigest() == ortho_digest
+    assert (directory / "dsm.tif").read_bytes() == dsm_bytes
+    assert not (directory / "dtm.tif").exists()
 
 
 def test_ortho_tiles_inside_and_outside(client, tmp_path, make_geotiff):

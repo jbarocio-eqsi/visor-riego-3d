@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_session
 from app.models import Project
-from app.raster.ingest import RasterCRSWithoutEPSG, RasterWithoutCRS, to_cog
+from app.raster.ingest import RasterCRSWithoutEPSG, RasterInfo, RasterWithoutCRS, to_cog
 from app.raster.tiles import render_tile
 from app.storage import ensure_project_dir, project_dir
 
@@ -68,6 +68,21 @@ def require_project(session: Session, project_id: int) -> Project:
 def copy_upload(upload: UploadFile, destination: Path) -> None:
     with destination.open("wb") as target:
         shutil.copyfileobj(upload.file, target)
+
+
+def _stage_raster(upload: UploadFile, staging: Path, asset: str) -> RasterInfo:
+    source = staging / f"{asset}.source.tif"
+    copy_upload(upload, source)
+    try:
+        return to_cog(source, staging / f"{asset}.tif")
+    except RasterWithoutCRS as exc:
+        raise HTTPException(422, "La ortofoto no tiene sistema de coordenadas") from exc
+    except RasterCRSWithoutEPSG as exc:
+        raise HTTPException(
+            422, "El sistema de coordenadas del ráster no tiene código EPSG"
+        ) from exc
+    except RasterioIOError as exc:
+        raise HTTPException(422, "No se pudo leer el ráster") from exc
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
@@ -119,29 +134,18 @@ def upload_ortho(
     dsm: Annotated[UploadFile | None, File()] = None,
     dtm: Annotated[UploadFile | None, File()] = None,
 ) -> Project:
+    """Carga una ortofoto y elimina los DSM y DTM que se omitan al reemplazarla."""
     project = require_project(session, project_id)
     directory = ensure_project_dir(request.app.state.settings.data_dir, project_id)
     assets = {"ortho": True, "dsm": dsm is not None, "dtm": dtm is not None}
 
     with TemporaryDirectory(dir=directory) as temp, ExitStack() as rollback:
         staging = Path(temp)
-        source = staging / "source.tif"
-        copy_upload(file, source)
-        try:
-            info = to_cog(source, staging / "ortho.tif")
-        except RasterWithoutCRS as exc:
-            raise HTTPException(422, "La ortofoto no tiene sistema de coordenadas") from exc
-        except RasterCRSWithoutEPSG as exc:
-            raise HTTPException(
-                422, "El sistema de coordenadas del ráster no tiene código EPSG"
-            ) from exc
-        except RasterioIOError as exc:
-            raise HTTPException(422, "No se pudo leer el ráster") from exc
-
+        info = _stage_raster(file, staging, "ortho")
         if dsm is not None:
-            copy_upload(dsm, staging / "dsm.tif")
+            _stage_raster(dsm, staging, "dsm")
         if dtm is not None:
-            copy_upload(dtm, staging / "dtm.tif")
+            _stage_raster(dtm, staging, "dtm")
 
         session.execute(
             update(Project)

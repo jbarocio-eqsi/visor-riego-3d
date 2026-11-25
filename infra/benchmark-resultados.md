@@ -1,5 +1,7 @@
 # Resultados del benchmark CPU vs. GPU
 
+El modo CPU usa la imagen `:gpu` sin `--gpus`. Se asume que ODX pasa a CPU. Confírmalo en el log.
+
 ## Tiempo total
 
 | Modo | Tiempo total (s) |

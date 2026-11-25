@@ -8,3 +8,4 @@ muestras/
 bench/
 .superpowers/
 .tasks/
+.claude/settings.local.json

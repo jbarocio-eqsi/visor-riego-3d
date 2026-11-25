@@ -1,0 +1,26 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Backend del visor de riego"
+readme = "../README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "httpx",
+    "sqlalchemy",
+    "psycopg[binary]",
+    "pydantic-settings",
+    "python-multipart",
+    "ezdxf",
+    "pyproj",
+    "rasterio",
+    "rio-cogeo",
+    "rio-tiler",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mercantile"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

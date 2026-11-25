@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: visor
+      POSTGRES_USER: visor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "visor", "-d", "visor", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VISOR_DATABASE_URL: postgresql+psycopg://visor:${POSTGRES_PASSWORD}@db:5432/visor
+      VISOR_DATA_DIR: /app/data
+      VISOR_WEBODM_URL: ${VISOR_WEBODM_URL:-http://host.docker.internal:8000}
+      VISOR_WEBODM_USERNAME: ${VISOR_WEBODM_USERNAME:-}
+      VISOR_WEBODM_PASSWORD: ${VISOR_WEBODM_PASSWORD:-}
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

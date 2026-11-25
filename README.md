@@ -1,10 +1,58 @@
-﻿# Visor de riego
+# Visor de riego
 
-Aplicación para visualizar datos de riego. El backend usa FastAPI.
+Aplicación web para visualizar ortofotos y diseños de riego en la red local. Permite procesar vuelos con WebODM, vincular tareas existentes y superponer diseños DXF sobre la ortofoto.
 
-Ejecuta las pruebas desde la raíz del repositorio.
+## Despliegue en red local
 
-```powershell
-cd backend
-uv run pytest
+Instala Docker con Docker Compose v2 en el servidor y permite el acceso al puerto TCP 8080 desde la red local. WebODM se ejecuta por separado. Consulta [la guía del servidor](infra/servidor.md).
+
+Desde la raíz del repositorio:
+
+```sh
+cp .env.example .env
+mkdir -p data
 ```
+
+Edita `.env` y completa las variables:
+
+| Variable | Valor |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Contraseña alfanumérica para PostgreSQL. |
+| `VISOR_WEBODM_URL` | URL de WebODM accesible desde el backend. Por defecto, `http://host.docker.internal:8000`. |
+| `VISOR_WEBODM_USERNAME` | Usuario de WebODM para vincular tareas y procesar vuelos. |
+| `VISOR_WEBODM_PASSWORD` | Contraseña del usuario de WebODM. |
+
+En un servidor Linux, asigna el directorio de datos al usuario del contenedor antes de arrancar:
+
+```sh
+sudo chown 10001:10001 data
+docker compose up -d --build
+```
+
+Abre `http://<servidor>:8080` desde la red local. En el servidor, verifica el servicio con `curl http://localhost:8080/api/health`. La respuesta esperada es `{"status":"ok"}`.
+
+## Flujo de uso
+
+1. Crea un proyecto.
+2. Sube un vuelo para procesarlo en WebODM, vincula una tarea existente o sube directamente una ortofoto GeoTIFF.
+3. Cuando la ortofoto esté lista, importa el DXF y revisa el diseño superpuesto en el visor.
+
+Consulta los registros con `docker compose logs backend`.
+
+## Desarrollo y pruebas
+
+Para iniciar el backend, instala Python 3.13 y uv, y ejecuta desde `backend/`:
+
+```sh
+uv sync --frozen
+uv run uvicorn app.main:app --port 8001
+```
+
+En otra terminal, con Node.js 24, ejecuta desde `frontend/`:
+
+```sh
+npm ci
+npm run dev
+```
+
+Ejecuta las pruebas con `uv run pytest` en `backend/` y `npm test` en `frontend/`.

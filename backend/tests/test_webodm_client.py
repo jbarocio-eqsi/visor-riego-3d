@@ -1,4 +1,4 @@
-﻿from collections.abc import Callable
+from collections.abc import Callable
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -125,9 +125,51 @@ def test_download_asset_streams_to_file(tmp_path: Path) -> None:
         assert request.url.path == "/api/projects/7/tasks/12/download/dsm.tif"
         return httpx.Response(200, stream=httpx.ByteStream(b"mock raster"))
 
-    dest = tmp_path / "dsm.tif"
+    dest = tmp_path / "assets" / "rasters" / "dsm.tif"
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = WebODMClient("https://webodm.example", "user", "test", http)
         assert client.download_asset(7, 12, "dsm.tif", dest) == dest
     assert dest.read_bytes() == b"mock raster"
 
+
+def test_create_task_reupload_after_401(tmp_path: Path) -> None:
+    images = [tmp_path / "a.jpg", tmp_path / "b.jpg"]
+    images[0].write_bytes(b"img-a")
+    images[1].write_bytes(b"img-b")
+    paths: list[str] = []
+    headers: list[str] = []
+    retry = _retry_handler(httpx.Response(200, json={"id": 5}), paths, headers)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/token-auth/":
+            assert request.method == "POST"
+            content_type = request.headers["Content-Type"]
+            prefix = f"Content-Type: {content_type}\r\n\r\n".encode()
+            message = BytesParser(policy=policy.default).parsebytes(
+                prefix + request.content
+            )
+            uploads = [
+                (part.get_filename(), part.get_payload(decode=True))
+                for part in message.iter_parts()
+                if part.get_param("name", header="content-disposition") == "images"
+            ]
+            assert uploads == [("a.jpg", b"img-a"), ("b.jpg", b"img-b")]
+        return retry(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = WebODMClient("https://webodm.example", "user", "test", http)
+        assert client.create_task(1, images, FULL_TASK_OPTIONS) == 5
+
+    assert paths == ["/api/token-auth/", "/api/projects/1/tasks/"] * 2
+    assert headers == ["JWT token-1", "JWT token-2"]
+
+
+def test_auth_response_without_token_raises_webodm_error() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/token-auth/"
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = WebODMClient("https://webodm.example", "user", "test", http)
+        with pytest.raises(WebODMError, match="did not contain a token"):
+            client.list_projects()

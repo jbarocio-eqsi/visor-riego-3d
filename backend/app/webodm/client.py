@@ -1,16 +1,18 @@
-﻿import json
-from collections.abc import Iterator
+import json
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
+from io import BufferedReader
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, ContextManager
 from urllib.parse import quote
 
 import httpx
 
 FULL_TASK_OPTIONS = {"dsm": True, "dtm": True}
+UploadFiles = list[tuple[str, tuple[str, BufferedReader]]]
 
 
 class TaskStatus(IntEnum):
@@ -82,24 +84,35 @@ class WebODMClient:
             f"{self._base_url}/api/token-auth/", data=self._credentials
         )
         self._check_response(response)
-        token = response.json()["token"]
+        payload = response.json()
+        token = payload.get("token") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise WebODMError("Token authentication response did not contain a token")
         self._token = token
         return token
 
     @contextmanager
     def _request(
-        self, method: str, path: str, **kwargs: Any
+        self,
+        method: str,
+        path: str,
+        *,
+        upload_files: Callable[[], ContextManager[UploadFiles]] | None = None,
+        **kwargs: Any,
     ) -> Iterator[httpx.Response]:
         token = self._token or self._authenticate()
         url = f"{self._base_url}{path}"
         for attempt in range(2):
-            with self._http.stream(
-                method, url, headers={"Authorization": f"JWT {token}"}, **kwargs
-            ) as response:
-                if response.status_code != 401 or attempt == 1:
-                    self._check_response(response)
-                    yield response
-                    return
+            with ExitStack() as stack:
+                if upload_files is not None:
+                    kwargs["files"] = stack.enter_context(upload_files())
+                with self._http.stream(
+                    method, url, headers={"Authorization": f"JWT {token}"}, **kwargs
+                ) as response:
+                    if response.status_code != 401 or attempt == 1:
+                        self._check_response(response)
+                        yield response
+                        return
             token = self._authenticate()
 
     def _json(self, method: str, path: str, **kwargs: Any) -> Any:
@@ -134,14 +147,18 @@ class WebODMClient:
         if name is not None:
             data["name"] = name
         paths = images if gcp is None else [*images, gcp]
-        with ExitStack() as stack:
-            files = [
-                ("images", (path.name, stack.enter_context(path.open("rb"))))
-                for path in paths
-            ]
-            result = self._json(
-                "POST", f"/api/projects/{project_id}/tasks/", data=data, files=files
-            )
+
+        @contextmanager
+        def open_files() -> Iterator[UploadFiles]:
+            with ExitStack() as stack:
+                yield [
+                    ("images", (path.name, stack.enter_context(path.open("rb"))))
+                    for path in paths
+                ]
+
+        result = self._json(
+            "POST", f"/api/projects/{project_id}/tasks/", data=data, upload_files=open_files
+        )
         return result["id"]
 
     def get_task(self, project_id: int, task_id: int) -> TaskInfo:
@@ -153,6 +170,7 @@ class WebODMClient:
     ) -> Path:
         path = f"/api/projects/{project_id}/tasks/{task_id}/download/{quote(asset, safe='')}"
         with self._request("GET", path) as response:
+            dest.parent.mkdir(parents=True, exist_ok=True)
             temporary_path: Path | None = None
             try:
                 with NamedTemporaryFile(dir=dest.parent, delete=False) as file:

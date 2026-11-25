@@ -1,0 +1,21 @@
+{
+  "name": "odm-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "cesium": "^1.141.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "typescript": "^6.0.0",
+    "vite": "^8.0.0",
+    "vite-plugin-static-copy": "^4.0.0",
+    "vitest": "^4.1.0"
+  }
+}

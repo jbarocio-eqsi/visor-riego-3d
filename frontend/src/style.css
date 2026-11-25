@@ -1,0 +1,65 @@
+:root {
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #16272a;
+  background: #f2f5f4;
+  accent-color: #13634f;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+a { color: #13634f; }
+h1 { margin: 0.4rem 0 1rem; line-height: 1.15; overflow-wrap: anywhere; }
+p { margin: 0.5rem 0; }
+
+.projects { max-width: 44rem; margin: 3rem auto; padding: 1.5rem; }
+.projects li + li { margin-top: 0.5rem; }
+.project-heading { padding: 1rem 1.25rem 0; }
+.project-layout {
+  display: grid;
+  grid-template-columns: 18rem minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0 1.25rem 1.25rem;
+  align-items: start;
+}
+
+.controls, details, fieldset { border: 1px solid #cad8d3; border-radius: 0.45rem; }
+.controls { padding: 0.75rem; background: white; }
+.status { padding: 0 0.25rem 0.5rem; }
+progress { width: 100%; }
+details, fieldset { margin: 0 0 0.65rem; padding: 0.45rem 0.65rem; min-width: 0; }
+summary, legend { font-weight: 600; }
+summary, button, .layers label { cursor: pointer; }
+form { display: grid; gap: 0.65rem; }
+details form { margin-top: 0.65rem; }
+form label { display: grid; gap: 0.25rem; }
+input, select, button { font: inherit; }
+input, select { min-width: 0; max-width: 100%; }
+input:not([type=file]), select { padding: 0.3rem 0.45rem; }
+button { justify-self: start; background: #13634f; color: white; padding: 0.35rem 0.75rem; border: 0; border-radius: 0.3rem; }
+button:disabled { opacity: 0.55; cursor: default; }
+.layers label { display: flex; align-items: baseline; gap: 0.4rem; overflow-wrap: anywhere; }
+.warnings { background: #fff2ce; padding: 0.6rem 0.6rem 0.6rem 1.6rem; }
+.error, .project-error { color: #942623; overflow-wrap: anywhere; }
+
+.map { position: relative; min-height: 26rem; height: calc(100dvh - 8rem); background: #141e22; color: white; }
+.ficha, .map-error {
+  position: absolute;
+  z-index: 2;
+  max-width: min(22rem, calc(100% - 2rem));
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.4rem;
+  background: white;
+  color: #16272a;
+  overflow-wrap: anywhere;
+}
+.ficha { top: 1rem; right: 1rem; max-height: 65%; overflow: auto; }
+.ficha table { border-collapse: collapse; width: 100%; }
+.ficha caption, .ficha th { font-weight: 600; text-align: left; }
+.ficha th, .ficha td { border-top: 1px solid #cad8d3; padding: 0.2rem 0.45rem 0.2rem 0; }
+.map-error { bottom: 1.5rem; left: 1rem; color: #942623; }
+
+@media (max-width: 760px) {
+  .project-layout { grid-template-columns: minmax(0, 1fr); }
+  .map { height: 65dvh; }
+}

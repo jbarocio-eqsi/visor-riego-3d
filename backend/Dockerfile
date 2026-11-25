@@ -9,10 +9,12 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 COPY app ./app
+COPY alembic.ini ./
+COPY alembic ./alembic
 RUN groupadd --gid 10001 visor \
     && useradd --uid 10001 --gid 10001 visor \
     && mkdir -p /app/data \
     && chown visor:visor /app/data
 
 USER visor
-CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["sh", "-c", "/app/.venv/bin/python -m app.migrate && exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8001"]

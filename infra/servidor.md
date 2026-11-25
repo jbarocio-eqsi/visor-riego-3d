@@ -55,3 +55,7 @@ bash infra/benchmark.sh '/ruta/al/vuelo' gpu
 Cada corrida copia las imágenes y guarda `log.txt` y `resumen.txt` bajo `bench/<modo>-<fecha>/`. Si ODX admite `--time` y genera el archivo de tiempos, el script coloca `benchmark.txt` junto al resumen. Pasa los resultados a [benchmark-resultados.md](benchmark-resultados.md). Copia también el campo `available_assets` de una tarea completada en WebODM y comprueba los nombres `dsm.tif` y `dtm.tif`.
 
 Los resultados bajo `bench/` pertenecen a `root`. Para borrar una corrida, usa `sudo rm -rf -- 'bench/<modo>-<fecha>/'` con la ruta de esa corrida.
+
+## Migraciones de base de datos
+
+El backend migra la base de datos solo al arrancar el contenedor: ejecuta `python -m app.migrate` (Alembic `upgrade head`) antes de levantar uvicorn. Si la base es anterior a Alembic (tiene la tabla `projects` pero no `alembic_version`), la adopta automáticamente con `stamp` a la revisión `0001` y conserva sus datos. No hace falta ningún paso manual.

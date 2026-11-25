@@ -1,14 +1,19 @@
 import {
+  BoundingSphere,
   Cartesian2,
   Cartesian3,
   Color,
   ColorMaterialProperty,
   ConstantProperty,
+  EllipsoidTerrainProvider,
   GeoJsonDataSource,
+  HeadingPitchRange,
+  HeightReference,
   ImageryLayer,
   Ion,
   LabelGraphics,
   LabelStyle,
+  Math as CesiumMath,
   PointGraphics,
   PolylineGraphics,
   Rectangle,
@@ -21,10 +26,13 @@ import {
 import type { FeatureCollection, GeoJsonProperties } from "geojson";
 import type { Bounds } from "./api";
 import { groupByLayer, styleFor } from "./layers";
+import { createTerrainProvider } from "./terrain";
 
 let layers = new Map<string, GeoJsonDataSource>();
 const orthoLayers = new WeakMap<Viewer, ImageryLayer>();
 const viewerErrors = new WeakMap<Viewer, HTMLElement>();
+const viewIs3D = new WeakMap<Viewer, boolean>();
+const lastDesign = new WeakMap<Viewer, FeatureCollection>();
 
 export function createViewer(el: HTMLElement): Viewer {
   Ion.defaultAccessToken = "";
@@ -100,10 +108,23 @@ export function showOrtho(viewer: Viewer, projectId: number, bounds: Bounds): vo
     rectangle,
   });
   orthoLayers.set(viewer, viewer.imageryLayers.addImageryProvider(provider));
-  viewer.camera.flyTo({ destination: rectangle });
+  if (viewIs3D.get(viewer)) frame3D(viewer, rectangle);
+  else viewer.camera.flyTo({ destination: rectangle });
+}
+
+/**
+ * Encuadra el rectángulo con la cámara inclinada 45° orbitando su centro, a distancia proporcional a su tamaño.
+ */
+function frame3D(viewer: Viewer, rectangle: Rectangle): void {
+  const sphere = BoundingSphere.fromRectangle3D(rectangle);
+  viewer.camera.flyToBoundingSphere(sphere, {
+    duration: 0,
+    offset: new HeadingPitchRange(0, CesiumMath.toRadians(-45), sphere.radius * 2.5),
+  });
 }
 
 export function showDesign(viewer: Viewer, collection: FeatureCollection): void {
+  lastDesign.set(viewer, collection);
   const visibility = new Map<string, boolean>();
   for (const [name, source] of layers) {
     visibility.set(name, source.show);
@@ -114,6 +135,8 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
   layers = current;
   const error = viewerErrors.get(viewer);
   if (error) error.hidden = true;
+
+  const is3D = viewIs3D.get(viewer) ?? false;
 
   for (const [name, features] of groupByLayer(collection)) {
     const source = new GeoJsonDataSource(name);
@@ -139,22 +162,33 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
         if (entity.polyline) {
           entity.polyline.width = new ConstantProperty(style.width);
           entity.polyline.material = new ColorMaterialProperty(color);
+          if (is3D) {
+            entity.polyline.clampToGround = new ConstantProperty(true);
+          }
         }
         if (entity.polygon && style.fill) {
           entity.polygon.material = new ColorMaterialProperty(Color.fromCssColorString(style.fill));
           entity.polygon.outline = new ConstantProperty(false);
           const positions: Cartesian3[] = entity.polygon.hierarchy?.getValue(time)?.positions ?? [];
           if (positions.length) {
-            entity.polyline = new PolylineGraphics({
+            const polyline = new PolylineGraphics({
               positions: [...positions, positions[0]],
               width: style.width,
               material: color,
             });
+            if (is3D) {
+              polyline.clampToGround = new ConstantProperty(true);
+            }
+            entity.polyline = polyline;
           }
         }
         if (style.marker === "punto" && entity.position) {
           entity.billboard = undefined;
-          entity.point = new PointGraphics({ color, pixelSize: 8 });
+          entity.point = new PointGraphics({
+            color,
+            pixelSize: 8,
+            ...(is3D ? { heightReference: HeightReference.CLAMP_TO_GROUND } : {}),
+          });
         }
         if (style.marker === "texto" && entity.position) {
           entity.billboard = undefined;
@@ -167,6 +201,7 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
             style: LabelStyle.FILL_AND_OUTLINE,
             verticalOrigin: VerticalOrigin.BOTTOM,
             pixelOffset: new Cartesian2(0, -3),
+            ...(is3D ? { heightReference: HeightReference.CLAMP_TO_GROUND } : {}),
           });
         }
       }
@@ -183,4 +218,58 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
 export function setLayerVisible(name: string, visible: boolean): void {
   const source = layers.get(name);
   if (source) source.show = visible;
+}
+
+/**
+ * Cambia el modo de visualización del visor entre 2D y 3D.
+ * En modo 3D carga el terrain provider del proyecto y aplica
+ * clampToGround a las entidades del diseño.
+ * Volver a 2D restaura el elipsoide plano sin terreno.
+ *
+ * @param linesAlwaysVisible - Controla scene.globe.depthTestAgainstTerrain:
+ *   false → las líneas se muestran siempre encima del terreno.
+ *   true  → las líneas se ocultan detrás del terreno.
+ */
+export function setViewMode(
+  viewer: Viewer,
+  mode: "2D" | "3D",
+  projectId: number,
+  linesAlwaysVisible: boolean,
+  bounds: Bounds | null = null
+): void {
+  viewIs3D.set(viewer, mode === "3D");
+  const rectangle = bounds ? Rectangle.fromDegrees(...bounds) : undefined;
+  if (mode === "3D") {
+    viewer.scene.morphTo3D(0);
+    // Cargar el terrain provider del proyecto
+    const provider = createTerrainProvider(projectId);
+    viewer.terrainProvider = provider;
+    // Profundidad contra terreno: false → líneas siempre visibles
+    viewer.scene.globe.depthTestAgainstTerrain = !linesAlwaysVisible;
+    if (rectangle) frame3D(viewer, rectangle);
+  } else {
+    // Restaurar modo 2D
+    viewer.scene.morphTo2D(0);
+    viewer.terrainProvider = new EllipsoidTerrainProvider();
+    viewer.scene.globe.depthTestAgainstTerrain = false;
+    if (rectangle) viewer.camera.flyTo({ destination: rectangle, duration: 0 });
+  }
+  const collection = lastDesign.get(viewer);
+  if (collection) showDesign(viewer, collection);
+}
+
+/**
+ * Descarta las alturas cacheadas del terreno (p. ej. al cambiar de vuelo) si el visor está en 3D.
+ */
+export function refreshTerrain(viewer: Viewer, projectId: number): void {
+  if (viewIs3D.get(viewer)) viewer.terrainProvider = createTerrainProvider(projectId);
+}
+
+/**
+ * Actualiza el interruptor "líneas siempre visibles" sin cambiar el modo.
+ */
+export function setLinesAlwaysVisible(viewer: Viewer, alwaysVisible: boolean): void {
+  if (viewer.scene.mode === SceneMode.SCENE3D) {
+    viewer.scene.globe.depthTestAgainstTerrain = !alwaysVisible;
+  }
 }

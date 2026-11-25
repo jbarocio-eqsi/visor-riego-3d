@@ -1,11 +1,17 @@
 from fastapi import FastAPI
 
+from app.api import designs, projects
 from app.config import Settings
+from app.db import init_db, make_engine
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI()
     app.state.settings = settings if settings is not None else Settings()
+    app.state.engine = make_engine(app.state.settings.database_url)
+    init_db(app.state.engine)
+    app.include_router(projects.router, prefix="/api")
+    app.include_router(designs.router, prefix="/api")
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

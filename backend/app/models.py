@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from sqlalchemy import JSON, DateTime, ForeignKey, UniqueConstraint, func, select
+from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 
@@ -17,17 +18,19 @@ class Project(Base):
     name: Mapped[str]
     source: Mapped[str | None]
     webodm_project_id: Mapped[int | None]
-    webodm_task_id: Mapped[int | None]
+    webodm_task_id: Mapped[str | None]
     state: Mapped[str] = mapped_column(default="nuevo")
     progress: Mapped[float] = mapped_column(default=0.0)
     error: Mapped[str | None]
     epsg: Mapped[int | None]
-    bounds_wgs84: Mapped[list[float] | None] = mapped_column(JSON)
-    assets: Mapped[dict] = mapped_column(JSON, default=dict)
+    bounds_wgs84: Mapped[list[float] | None] = mapped_column(MutableList.as_mutable(JSON))
+    assets: Mapped[dict] = mapped_column(MutableDict.as_mutable(JSON), default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
-    designs: Mapped[list[DesignVersion]] = relationship(order_by="DesignVersion.version")
+    designs: Mapped[list[DesignVersion]] = relationship(
+        order_by="DesignVersion.version", cascade="all, delete-orphan"
+    )
 
 
 class DesignVersion(Base):
@@ -41,7 +44,7 @@ class DesignVersion(Base):
     source_epsg: Mapped[int]
     base_ref: Mapped[str]
     summary: Mapped[dict] = mapped_column(JSON)
-    warnings: Mapped[list] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(MutableList.as_mutable(JSON))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

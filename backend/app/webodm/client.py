@@ -67,7 +67,11 @@ class WebODMClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._credentials = {"username": username, "password": password}
-        self._http = http if http is not None else httpx.Client()
+        self._http = (
+            http
+            if http is not None
+            else httpx.Client(timeout=httpx.Timeout(30.0, read=None, write=None))
+        )
         self._owns_http = http is None
         self._token: str | None = None
 

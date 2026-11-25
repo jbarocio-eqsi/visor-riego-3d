@@ -143,6 +143,20 @@ def test_flight_requires_two_images(client, webodm, project_url, files):
     assert webodm.created_projects == []
 
 
+def test_flight_rejected_while_processing(client, webodm, project_url):
+    assert link_task(client, project_url).json()["state"] == "procesando"
+
+    response = client.post(
+        f"{project_url}/flight",
+        files=[("images", ("one.jpg", b"one")), ("images", ("two.jpg", b"two"))],
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "El proyecto ya se está procesando"}
+    assert webodm.created_projects == []
+    assert webodm.created_tasks == []
+
+
 @mark.parametrize("status", [TaskStatus.RUNNING, TaskStatus.QUEUED, None])
 def test_sync_in_progress(client, webodm, project_url, status):
     assert link_task(client, project_url).status_code == 200
@@ -205,6 +219,25 @@ def test_sync_error(client, webodm, project_url, status, last_error, error):
     assert webodm.downloads == []
 
 
+def test_sync_invalid_downloaded_raster_sets_error(client, webodm, project_url):
+    def make_invalid_raster(dest, *, bands):
+        dest.write_bytes(b"invalid raster")
+        return dest
+
+    assert link_task(client, project_url).json()["state"] == "procesando"
+    webodm.make_geotiff = make_invalid_raster
+    webodm.task = replace(
+        webodm.task, status=TaskStatus.COMPLETED, available_assets=["orthophoto.tif"]
+    )
+
+    response = client.post(f"{project_url}/sync")
+
+    assert response.status_code == 200
+    assert response.json()["state"] == "error"
+    assert response.json()["error"] == "No se pudo leer el ráster"
+    assert client.get(project_url).json() == response.json()
+
+
 def test_link_completed_task(client, webodm, project_url):
     webodm.task = replace(
         webodm.task, status=TaskStatus.COMPLETED, available_assets=["orthophoto.tif"]
@@ -224,10 +257,14 @@ def test_link_completed_task(client, webodm, project_url):
         (httpx.ConnectError("offline"), "No se pudo conectar con WebODM"),
         (httpx.ReadTimeout("timeout"), "No se pudo conectar con WebODM"),
         (WebODMError("HTTP 500"), "WebODM respondió con un error: HTTP 500"),
+        (
+            WebODMError("a" * 200 + "tail"),
+            "WebODM respondió con un error: " + "a" * 200,
+        ),
     ],
 )
 def test_flight_failure_cleans_uploads(
-    client, webodm, project_url, tmp_path, failure, detail
+    client, webodm, project_url, tmp_path, caplog, failure, detail
 ):
     webodm.failure = failure
     files = [("images", ("one.jpg", b"one")), ("images", ("two.jpg", b"two"))]
@@ -235,6 +272,8 @@ def test_flight_failure_cleans_uploads(
 
     assert response.status_code == 502
     assert response.json() == {"detail": detail}
+    if isinstance(failure, WebODMError):
+        assert str(failure) in caplog.text
     assert not (tmp_path / project_url.removeprefix("/api/") / "uploads").exists()
     assert client.get(project_url).json()["state"] == "nuevo"
 

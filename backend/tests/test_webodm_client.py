@@ -9,6 +9,15 @@ import pytest
 from app.webodm.client import FULL_TASK_OPTIONS, TaskStatus, WebODMClient, WebODMError
 
 
+def test_default_client_has_unbounded_read_timeout() -> None:
+    client = WebODMClient("https://webodm.example", "user", "test")
+    try:
+        assert client._http.timeout.read is None
+        assert client._http.timeout.connect == 30.0
+    finally:
+        client.close()
+
+
 def test_auth_header_uses_jwt_prefix() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/token-auth/":

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from errno import EEXIST, ENOTEMPTY
@@ -69,7 +70,9 @@ def _webodm_errors() -> Iterator[None]:
     except (httpx.ConnectError, httpx.TimeoutException) as exc:
         raise HTTPException(502, "No se pudo conectar con WebODM") from exc
     except WebODMError as exc:
-        raise HTTPException(502, f"WebODM respondió con un error: {exc}") from exc
+        message = str(exc)
+        logging.getLogger(__name__).warning("WebODM respondió con un error: %s", message)
+        raise HTTPException(502, f"WebODM respondió con un error: {message[:200]}") from exc
 
 
 @contextmanager
@@ -123,6 +126,8 @@ def start_flight(
     gcp: Annotated[UploadFile | None, File()] = None,
 ) -> Project:
     project = require_project(session, project_id)
+    if project.state == "procesando":
+        raise HTTPException(409, "El proyecto ya se está procesando")
     if len(images) < 2:
         raise HTTPException(422, "Sube al menos 2 imágenes")
 
@@ -198,7 +203,15 @@ def _sync_project(
                         source = client.download_asset(
                             remote_id, task_id, filename, staging / filename
                         )
-                        rasters[asset] = stage_raster(source, staging / f"{asset}.tif")
+                        try:
+                            rasters[asset] = stage_raster(source, staging / f"{asset}.tif")
+                        except HTTPException as exc:
+                            if exc.status_code != 422:
+                                raise
+                            project.state = "error"
+                            project.error = exc.detail
+                            session.commit()
+                            return project
                 publish_project_rasters(
                     session,
                     project.id,

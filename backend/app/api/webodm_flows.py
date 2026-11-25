@@ -1,15 +1,18 @@
+import json
 import logging
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from errno import EEXIST, ENOTEMPTY
+from os.path import normcase
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import update
+from starlette.datastructures import FormData, UploadFile
 
 from app.api.projects import (
     ProjectOut,
@@ -67,7 +70,7 @@ WebODM = Annotated[WebODMClient, Depends(get_webodm_client)]
 def _webodm_errors() -> Iterator[None]:
     try:
         yield
-    except (httpx.ConnectError, httpx.TimeoutException) as exc:
+    except (httpx.HTTPError, json.JSONDecodeError) as exc:
         raise HTTPException(502, "No se pudo conectar con WebODM") from exc
     except WebODMError as exc:
         message = str(exc)
@@ -116,29 +119,73 @@ def list_webodm_projects(client: WebODM) -> list[WebODMProjectOut]:
         ]
 
 
-@router.post("/projects/{project_id}/flight", response_model=ProjectOut)
+async def _flight_form(request: Request) -> AsyncIterator[FormData]:
+    async with request.form(max_files=5000) as form:
+        yield form
+
+
+@router.post(
+    "/projects/{project_id}/flight",
+    response_model=ProjectOut,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["images"],
+                        "properties": {
+                            "images": {
+                                "type": "array",
+                                "items": {"type": "string", "format": "binary"},
+                            },
+                            "gcp": {"type": "string", "format": "binary"},
+                        },
+                    },
+                },
+            },
+        },
+    },
+)
 def start_flight(
     project_id: int,
     request: Request,
     session: ProjectSession,
     client: WebODM,
-    images: Annotated[list[UploadFile], File(default_factory=list)],
-    gcp: Annotated[UploadFile | None, File()] = None,
+    form: Annotated[FormData, Depends(_flight_form)],
 ) -> Project:
     project = require_project(session, project_id)
     if project.state == "procesando":
         raise HTTPException(409, "El proyecto ya se está procesando")
+    images = form.getlist("images")
     if len(images) < 2:
         raise HTTPException(422, "Sube al menos 2 imágenes")
+
+    named_images: list[tuple[str, UploadFile]] = []
+    names: set[str] = set()
+    for image in images:
+        if not isinstance(image, UploadFile):
+            raise HTTPException(422, "Nombre de imagen no válido: ")
+        name = Path((image.filename or "").replace("\\", "/")).name
+        if not name or "\x00" in name or ":" in name:
+            raise HTTPException(422, f"Nombre de imagen no válido: {name}")
+        if Path(name).suffix.lower() not in IMAGE_EXTENSIONS:
+            raise HTTPException(422, f"Extensión de imagen no permitida: {name}")
+        name_key = normcase(name)
+        if name_key in names:
+            raise HTTPException(422, f"Imagen duplicada: {name}")
+        names.add(name_key)
+        named_images.append((name, image))
+
+    gcp = form.get("gcp")
+    if gcp is not None and not isinstance(gcp, UploadFile):
+        raise HTTPException(422, "El GCP debe ser un archivo")
 
     directory = project_dir(request.app.state.settings.data_dir, project_id)
     with _flight_uploads(directory) as uploads, _webodm_errors():
         paths = []
-        for index, image in enumerate(images, start=1):
-            extension = Path(image.filename or "").suffix.lower()
-            if extension not in IMAGE_EXTENSIONS:
-                extension = ""
-            path = uploads / f"img_{index:04d}{extension}"
+        for name, image in named_images:
+            path = uploads / name
             copy_upload(image, path)
             paths.append(path)
 
@@ -201,7 +248,7 @@ def _sync_project(
                 for asset, filename in ASSET_NAMES.items():
                     if assets[asset]:
                         source = client.download_asset(
-                            remote_id, task_id, filename, staging / filename
+                            remote_id, task_id, filename, staging / f"{asset}.download.tif"
                         )
                         try:
                             rasters[asset] = stage_raster(source, staging / f"{asset}.tif")

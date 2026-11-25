@@ -41,6 +41,10 @@ Abre `http://<servidor>:8080` desde la red local. En el servidor, verifica el se
 2. Sube un vuelo para procesarlo en WebODM, vincula una tarea existente o sube directamente una ortofoto GeoTIFF.
 3. Cuando la ortofoto esté lista, importa el DXF y revisa el diseño superpuesto en el visor.
 
+La subida de vuelos admite hasta 5 000 archivos por solicitud, incluido el GCP si se adjunta. Si un vuelo supera ese límite, divídelo en lotes y sube cada lote en un proyecto distinto.
+
+La subida se guarda temporalmente en el contenedor y luego se copia a `data/` para enviarla a WebODM. Reserva espacio en disco para el doble del tamaño del vuelo.
+
 Consulta los registros con `docker compose logs backend`.
 
 ## Desarrollo y pruebas

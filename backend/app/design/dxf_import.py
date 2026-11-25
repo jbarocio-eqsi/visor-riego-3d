@@ -48,7 +48,7 @@ def _ring_area(vertices):
 def _entity_geometry(entity):
     dxftype = entity.dxftype()
     if dxftype in _CURVE_TYPES:
-        if dxftype == "POLYLINE" and not entity.is_2d_polyline:
+        if dxftype == "POLYLINE" and not (entity.is_2d_polyline or entity.is_3d_polyline):
             return None
         closed = (
             dxftype == "CIRCLE"

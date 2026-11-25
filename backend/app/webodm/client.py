@@ -44,7 +44,7 @@ class TaskInfo:
             id=str(data["id"]),
             project=data["project"],
             name=data.get("name"),
-            status=TaskStatus(status) if status is not None else None,
+            status=TaskStatus(status) if status in TaskStatus else None,
             running_progress=data.get("running_progress", 0.0),
             available_assets=data.get("available_assets", []),
             last_error=data.get("last_error"),

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from json import JSONDecodeError
 
 import httpx
 from pytest import fixture, mark
@@ -62,7 +63,7 @@ class FakeWebODM:
 
     def download_asset(self, project_id, task_id, asset, dest):
         assert (project_id, task_id) == (REMOTE_PROJECT_ID, TASK_ID)
-        self.downloads.append(asset)
+        self.downloads.append((asset, dest))
         return self.make_geotiff(dest, bands=3 if asset == "orthophoto.tif" else 1)
 
 
@@ -108,9 +109,9 @@ def test_new_flight_streams_sanitized_images_and_gcp(
     response = client.post(
         f"{project_url}/flight",
         files=[
-            ("images", ("../first.JPG", b"one")),
-            ("images", ("second.tiff", b"two")),
-            ("images", ("third.PNG", b"three")),
+            ("images", ("../DJI_0001.JPG", b"one")),
+            ("images", (r"C:\flight\DJI_0002.tiff", b"two")),
+            ("images", ("DJI_0003.PNG", b"three")),
             ("gcp", ("../survey.txt", b"control points")),
         ],
     )
@@ -123,9 +124,9 @@ def test_new_flight_streams_sanitized_images_and_gcp(
         (
             {"dsm": True, "dtm": True},
             [
-                ("img_0001.jpg", b"one"),
-                ("img_0002.tiff", b"two"),
-                ("img_0003.png", b"three"),
+                ("DJI_0001.JPG", b"one"),
+                ("DJI_0002.tiff", b"two"),
+                ("DJI_0003.PNG", b"three"),
             ],
             ("gcp_list.txt", b"control points"),
         )
@@ -133,6 +134,39 @@ def test_new_flight_streams_sanitized_images_and_gcp(
     assert not (tmp_path / project_url.removeprefix("/api/") / "uploads").exists()
     assert client.post(f"{project_url}/sync").status_code == 200
     assert webodm.task_reads == [TASK_ID]
+
+
+def test_flight_rejects_duplicate_image_names(client, webodm, project_url):
+    response = client.post(
+        f"{project_url}/flight",
+        files=[
+            ("images", ("DJI_0001.JPG", b"one")),
+            ("images", ("../DJI_0001.JPG", b"two")),
+        ],
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Imagen duplicada: DJI_0001.JPG"}
+    assert webodm.created_projects == []
+    assert webodm.created_tasks == []
+
+
+@mark.parametrize(
+    ("filename", "detail"),
+    [
+        ("", "Nombre de imagen no válido: "),
+        ("bad.gif", "Extensión de imagen no permitida: bad.gif"),
+    ],
+)
+def test_flight_rejects_invalid_image_names(client, webodm, project_url, filename, detail):
+    response = client.post(
+        f"{project_url}/flight",
+        files=[("images", ("one.jpg", b"one")), ("images", (filename, b"two"))],
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}
+    assert webodm.created_projects == []
 
 
 @mark.parametrize("files", [[], [("images", ("one.jpg", b"one"))]])
@@ -193,8 +227,30 @@ def test_completed_sync_without_dtm_and_second_sync_skips_client(
     assert cog_validate(directory / "dsm.tif")[0]
     assert not (directory / "dtm.tif").exists()
     assert client.post(f"{project_url}/sync").json() == project
-    assert webodm.downloads == ["orthophoto.tif", "dsm.tif"]
+    assert [asset for asset, _ in webodm.downloads] == ["orthophoto.tif", "dsm.tif"]
     assert webodm.task_reads == [TASK_ID, TASK_ID]
+
+
+def test_sync_download_path_differs_from_cog_path(client, webodm, project_url, tmp_path):
+    assert link_task(client, project_url).status_code == 200
+    webodm.task = replace(
+        webodm.task,
+        status=TaskStatus.COMPLETED,
+        available_assets=["orthophoto.tif", "dsm.tif", "dtm.tif"],
+    )
+
+    response = client.post(f"{project_url}/sync")
+
+    assert response.status_code == 200
+    assert response.json()["assets"] == {"ortho": True, "dsm": True, "dtm": True}
+    assert [dest.name for _, dest in webodm.downloads] == [
+        "ortho.download.tif",
+        "dsm.download.tif",
+        "dtm.download.tif",
+    ]
+    directory = tmp_path / project_url.removeprefix("/api/")
+    for name in ("ortho.tif", "dsm.tif", "dtm.tif"):
+        assert cog_validate(directory / name)[0]
 
 
 @mark.parametrize(
@@ -256,6 +312,9 @@ def test_link_completed_task(client, webodm, project_url):
     [
         (httpx.ConnectError("offline"), "No se pudo conectar con WebODM"),
         (httpx.ReadTimeout("timeout"), "No se pudo conectar con WebODM"),
+        (httpx.RemoteProtocolError("x"), "No se pudo conectar con WebODM"),
+        (httpx.UnsupportedProtocol("x"), "No se pudo conectar con WebODM"),
+        (JSONDecodeError("x", "", 0), "No se pudo conectar con WebODM"),
         (WebODMError("HTTP 500"), "WebODM respondió con un error: HTTP 500"),
         (
             WebODMError("a" * 200 + "tail"),

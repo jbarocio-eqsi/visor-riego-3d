@@ -35,6 +35,22 @@ def test_closed_polyline_is_polygon(tmp_path, make_dxf):
     assert ring[0] == ring[-1]
 
 
+def test_3d_polyline_flattened(tmp_path, make_dxf):
+    def build(msp, doc):
+        points = [(500000, 2000000, 10), (500100, 2000000, 20), (500100, 2000100, 30)]
+        msp.add_polyline3d(points)
+        msp.add_polyline3d(points, close=True)
+
+    path = make_dxf(tmp_path / "polyline3d.dxf", build)
+    result = dxf_to_geojson(path, 32614)
+    line, polygon = [feature["geometry"] for feature in result.geojson["features"]]
+    assert line["type"] == "LineString"
+    assert len(line["coordinates"]) == 3
+    assert all(len(point) == 2 for point in line["coordinates"])
+    assert polygon["type"] == "Polygon"
+    assert polygon["coordinates"] == [[*line["coordinates"], line["coordinates"][0]]]
+
+
 def test_insert_keeps_block_and_attributes(tmp_path, make_dxf):
     def build(msp, doc):
         doc.blocks.new("ASP-01")

@@ -85,6 +85,18 @@ def test_get_task_parses_status() -> None:
         assert client.get_task(7, "12").status is None
 
 
+def test_get_task_unknown_status_is_none() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/token-auth/":
+            return httpx.Response(200, json={"token": "abc"})
+        assert request.url.path == "/api/projects/7/tasks/12/"
+        return httpx.Response(200, json={"id": "12", "project": 7, "status": 99})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = WebODMClient("https://webodm.example", "user", "test", http)
+        assert client.get_task(7, "12").status is None
+
+
 def _retry_handler(
     result: httpx.Response,
     paths: list[str],

@@ -20,6 +20,14 @@ def session(tmp_path: Path):
         engine.dispose()
 
 
+def test_postgresql_engine_enables_pool_pre_ping():
+    engine = make_engine("postgresql+psycopg://u:p@localhost/db")
+    try:
+        assert engine.pool._pre_ping is True
+    finally:
+        engine.dispose()
+
+
 def make_design(project_id: int, version: int) -> DesignVersion:
     return DesignVersion(
         project_id=project_id,

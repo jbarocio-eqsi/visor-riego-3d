@@ -5,6 +5,7 @@ import { createViewer, setLayerVisible, showDesign, showOrtho } from "../viewer"
 const warningMessages = new Map([
   ["fuera_de_ortofoto", "El diseño no cae sobre la ortofoto: revisa el EPSG del dibujo"],
   ["unidades", "El dibujo no está en metros"],
+  ["coordenadas_invalidas", "Algunas entidades tienen coordenadas fuera de la proyección: revisa el EPSG del dibujo"],
 ]);
 
 export async function showProject(root: HTMLElement, id: number, signal: AbortSignal): Promise<void> {
@@ -18,6 +19,7 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
       <aside class="controls" aria-label="Controles del proyecto">
         <div class="status" aria-live="polite">
           <p class="state"></p>
+          <p class="upload-status" hidden></p>
           <progress max="1" aria-label="Progreso del procesamiento" hidden></progress>
           <p class="project-error" hidden></p>
         </div>
@@ -55,6 +57,7 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
           </form>
         </details>
         <ul class="warnings" aria-label="Advertencias del diseño" aria-live="polite" hidden></ul>
+        <p class="skipped-entities" aria-live="polite" hidden></p>
         <fieldset>
           <legend>Capas del diseño</legend>
           <div class="layers"></div>
@@ -69,9 +72,11 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   const error = root.querySelector<HTMLElement>(".error")!;
   const projectError = root.querySelector<HTMLElement>(".project-error")!;
   const state = root.querySelector<HTMLElement>(".state")!;
+  const uploadStatus = root.querySelector<HTMLElement>(".upload-status")!;
   const progress = root.querySelector("progress")!;
   const epsg = root.querySelector<HTMLInputElement>("[name=epsg]")!;
   const warnings = root.querySelector<HTMLElement>(".warnings")!;
+  const skippedEntities = root.querySelector<HTMLElement>(".skipped-entities")!;
   const panel = root.querySelector<HTMLElement>(".layers")!;
   const webOdm = root.querySelector<HTMLDetailsElement>("#webodm")!;
   const tasks = webOdm.querySelector("select")!;
@@ -197,12 +202,18 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
       window.clearTimeout(pollTimer);
       updateButtons();
       error.hidden = true;
+      if (formId === "flight" || formId === "ortho") {
+        uploadStatus.hidden = false;
+        uploadStatus.textContent = "Subiendo archivos… no cierres esta página";
+      }
       try {
         await action(data);
         for (const input of inputs) input.value = "";
       } catch (reason) {
         report(reason);
       } finally {
+        uploadStatus.hidden = true;
+        uploadStatus.textContent = "";
         busy = false;
         updateButtons();
         scheduleSync();
@@ -222,6 +233,12 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
     const imported = await api.importDesign(id, data, signal);
     if (signal.aborted) return;
     displayWarnings(imported.warnings);
+    const skipped = imported.summary.skipped;
+    const entries = skipped && typeof skipped === "object" ? Object.entries(skipped) : [];
+    skippedEntities.hidden = !entries.length;
+    skippedEntities.textContent = entries.length
+      ? `Entidades omitidas: ${entries.map(([type, count]) => `${type} (${count})`).join(", ")}`
+      : "";
     await displayProject(await api.getProject(id, signal));
   });
 

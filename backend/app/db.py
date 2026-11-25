@@ -13,7 +13,7 @@ from app.models import Base
 def make_engine(url: str) -> Engine:
     parsed_url = make_url(url)
     if parsed_url.get_backend_name() != "sqlite":
-        return create_engine(parsed_url)
+        return create_engine(parsed_url, pool_pre_ping=True)
 
     database = parsed_url.database
     if database and database != ":memory:":

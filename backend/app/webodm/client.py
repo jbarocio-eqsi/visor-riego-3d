@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
@@ -25,7 +27,7 @@ class TaskStatus(IntEnum):
 
 @dataclass
 class TaskInfo:
-    id: int
+    id: str
     project: int
     name: str | None
     status: TaskStatus | None
@@ -36,10 +38,10 @@ class TaskInfo:
     images_count: int
 
     @classmethod
-    def _from_json(cls, data: dict[str, Any]) -> "TaskInfo":
+    def _from_json(cls, data: dict[str, Any]) -> TaskInfo:
         status = data.get("status")
         return cls(
-            id=data["id"],
+            id=str(data["id"]),
             project=data["project"],
             name=data.get("name"),
             status=TaskStatus(status) if status is not None else None,
@@ -137,7 +139,7 @@ class WebODMClient:
         options: dict[str, object],
         gcp: Path | None = None,
         name: str | None = None,
-    ) -> int:
+    ) -> str:
         data = {
             "options": json.dumps(
                 [{"name": key, "value": value} for key, value in options.items()],
@@ -157,18 +159,25 @@ class WebODMClient:
                 ]
 
         result = self._json(
-            "POST", f"/api/projects/{project_id}/tasks/", data=data, upload_files=open_files
+            "POST",
+            f"/api/projects/{project_id}/tasks/",
+            data=data,
+            upload_files=open_files,
         )
-        return result["id"]
+        return str(result["id"])
 
-    def get_task(self, project_id: int, task_id: int) -> TaskInfo:
-        data = self._json("GET", f"/api/projects/{project_id}/tasks/{task_id}/")
+    def get_task(self, project_id: int, task_id: str) -> TaskInfo:
+        task_segment = quote(task_id, safe="").replace(".", "%2E")
+        data = self._json("GET", f"/api/projects/{project_id}/tasks/{task_segment}/")
         return TaskInfo._from_json(data)
 
     def download_asset(
-        self, project_id: int, task_id: int, asset: str, dest: Path
+        self, project_id: int, task_id: str, asset: str, dest: Path
     ) -> Path:
-        path = f"/api/projects/{project_id}/tasks/{task_id}/download/{quote(asset, safe='')}"
+        task_segment = quote(task_id, safe="").replace(".", "%2E")
+        asset_segment = quote(asset, safe="")
+        task_path = f"/api/projects/{project_id}/tasks/{task_segment}"
+        path = f"{task_path}/download/{asset_segment}"
         with self._request("GET", path) as response:
             dest.parent.mkdir(parents=True, exist_ok=True)
             temporary_path: Path | None = None

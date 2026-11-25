@@ -50,11 +50,11 @@ def test_create_task_sends_images_and_options(tmp_path: Path) -> None:
         assert fields["options"] == (
             b'[{"name":"dsm","value":true},{"name":"dtm","value":true}]'
         )
-        return httpx.Response(201, json={"id": 12})
+        return httpx.Response(201, json={"id": "12"})
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = WebODMClient("https://webodm.example", "user", "test", http)
-        assert client.create_task(7, images, FULL_TASK_OPTIONS) == 12
+        assert client.create_task(7, images, FULL_TASK_OPTIONS) == "12"
 
 
 def test_get_task_parses_status() -> None:
@@ -65,15 +65,15 @@ def test_get_task_parses_status() -> None:
             return httpx.Response(200, json={"token": "abc"})
         assert request.url.path == "/api/projects/7/tasks/12/"
         return httpx.Response(200, json={
-            "id": 12, "project": 7, "name": None, "status": next(statuses),
+            "id": "12", "project": 7, "name": None, "status": next(statuses),
             "running_progress": 0.5, "available_assets": [], "last_error": None,
             "processing_time": 100, "images_count": 2,
         })
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = WebODMClient("https://webodm.example", "user", "test", http)
-        assert client.get_task(7, 12).status is TaskStatus.COMPLETED
-        assert client.get_task(7, 12).status is None
+        assert client.get_task(7, "12").status is TaskStatus.COMPLETED
+        assert client.get_task(7, "12").status is None
 
 
 def _retry_handler(
@@ -128,7 +128,7 @@ def test_download_asset_streams_to_file(tmp_path: Path) -> None:
     dest = tmp_path / "assets" / "rasters" / "dsm.tif"
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = WebODMClient("https://webodm.example", "user", "test", http)
-        assert client.download_asset(7, 12, "dsm.tif", dest) == dest
+        assert client.download_asset(7, "12", "dsm.tif", dest) == dest
     assert dest.read_bytes() == b"mock raster"
 
 
@@ -138,7 +138,7 @@ def test_create_task_reupload_after_401(tmp_path: Path) -> None:
     images[1].write_bytes(b"img-b")
     paths: list[str] = []
     headers: list[str] = []
-    retry = _retry_handler(httpx.Response(200, json={"id": 5}), paths, headers)
+    retry = _retry_handler(httpx.Response(200, json={"id": "5"}), paths, headers)
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path != "/api/token-auth/":
@@ -158,7 +158,7 @@ def test_create_task_reupload_after_401(tmp_path: Path) -> None:
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
         client = WebODMClient("https://webodm.example", "user", "test", http)
-        assert client.create_task(1, images, FULL_TASK_OPTIONS) == 5
+        assert client.create_task(1, images, FULL_TASK_OPTIONS) == "5"
 
     assert paths == ["/api/token-auth/", "/api/projects/1/tasks/"] * 2
     assert headers == ["JWT token-1", "JWT token-2"]

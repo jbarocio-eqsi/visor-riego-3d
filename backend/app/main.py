@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.api import designs, projects
+from app.api import designs, projects, webodm_flows
 from app.config import Settings
 from app.db import init_db, make_engine
 
@@ -12,6 +12,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     init_db(app.state.engine)
     app.include_router(projects.router, prefix="/api")
     app.include_router(designs.router, prefix="/api")
+    app.include_router(webodm_flows.router, prefix="/api")
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

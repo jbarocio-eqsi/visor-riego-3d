@@ -70,11 +70,9 @@ def copy_upload(upload: UploadFile, destination: Path) -> None:
         shutil.copyfileobj(upload.file, target)
 
 
-def _stage_raster(upload: UploadFile, staging: Path, asset: str) -> RasterInfo:
-    source = staging / f"{asset}.source.tif"
-    copy_upload(upload, source)
+def stage_raster(source: Path, destination: Path) -> RasterInfo:
     try:
-        return to_cog(source, staging / f"{asset}.tif")
+        return to_cog(source, destination)
     except RasterWithoutCRS as exc:
         raise HTTPException(422, "La ortofoto no tiene sistema de coordenadas") from exc
     except RasterCRSWithoutEPSG as exc:
@@ -83,6 +81,12 @@ def _stage_raster(upload: UploadFile, staging: Path, asset: str) -> RasterInfo:
         ) from exc
     except RasterioIOError as exc:
         raise HTTPException(422, "No se pudo leer el ráster") from exc
+
+
+def _stage_upload(upload: UploadFile, staging: Path, asset: str) -> RasterInfo:
+    source = staging / f"{asset}.source.tif"
+    copy_upload(upload, source)
+    return stage_raster(source, staging / f"{asset}.tif")
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
@@ -125,6 +129,34 @@ def _publish_rasters(
             rollback.callback(destination.unlink, missing_ok=True)
 
 
+def publish_project_rasters(
+    session: Session,
+    project_id: int,
+    directory: Path,
+    staging: Path,
+    assets: dict[str, bool],
+    info: RasterInfo,
+    source: str,
+) -> None:
+    with ExitStack() as rollback:
+        session.execute(
+            update(Project)
+            .where(Project.id == project_id)
+            .values(
+                source=source,
+                state="listo",
+                progress=1.0,
+                error=None,
+                epsg=info.epsg,
+                bounds_wgs84=list(info.bounds_wgs84),
+                assets=assets,
+            )
+        )
+        _publish_rasters(directory, staging, assets, rollback)
+        session.commit()
+        rollback.pop_all()
+
+
 @router.post("/{project_id}/ortho", response_model=ProjectOut)
 def upload_ortho(
     project_id: int,
@@ -139,30 +171,17 @@ def upload_ortho(
     directory = ensure_project_dir(request.app.state.settings.data_dir, project_id)
     assets = {"ortho": True, "dsm": dsm is not None, "dtm": dtm is not None}
 
-    with TemporaryDirectory(dir=directory) as temp, ExitStack() as rollback:
+    with TemporaryDirectory(dir=directory) as temp:
         staging = Path(temp)
-        info = _stage_raster(file, staging, "ortho")
+        info = _stage_upload(file, staging, "ortho")
         if dsm is not None:
-            _stage_raster(dsm, staging, "dsm")
+            _stage_upload(dsm, staging, "dsm")
         if dtm is not None:
-            _stage_raster(dtm, staging, "dtm")
+            _stage_upload(dtm, staging, "dtm")
 
-        session.execute(
-            update(Project)
-            .where(Project.id == project_id)
-            .values(
-                source="upload",
-                state="listo",
-                progress=1.0,
-                error=None,
-                epsg=info.epsg,
-                bounds_wgs84=list(info.bounds_wgs84),
-                assets=assets,
-            )
+        publish_project_rasters(
+            session, project_id, directory, staging, assets, info, source="upload"
         )
-        _publish_rasters(directory, staging, assets, rollback)
-        session.commit()
-        rollback.pop_all()
 
     return project
 

@@ -1,6 +1,14 @@
 import { api, type Project } from "../api";
 import { groupByLayer } from "../layers";
-import { createViewer, setLayerVisible, showDesign, showOrtho } from "../viewer";
+import {
+  createViewer,
+  refreshTerrain,
+  setLayerVisible,
+  setLinesAlwaysVisible,
+  setViewMode,
+  showDesign,
+  showOrtho,
+} from "../viewer";
 
 const warningMessages = new Map([
   ["fuera_de_ortofoto", "El diseño no cae sobre la ortofoto: revisa el EPSG del dibujo"],
@@ -22,6 +30,14 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
           <p class="upload-status" hidden></p>
           <progress max="1" aria-label="Progreso del procesamiento" hidden></progress>
           <p class="project-error" hidden></p>
+        </div>
+        <div class="view-mode-controls">
+          <button id="btn-2d" class="btn-mode active" aria-pressed="true">2D</button>
+          <button id="btn-3d" class="btn-mode" aria-pressed="false" disabled>3D</button>
+          <label class="lines-visible-label" id="lines-visible-label" hidden>
+            <input type="checkbox" id="lines-always-visible" checked>
+            Líneas siempre visibles
+          </label>
         </div>
         <details>
           <summary>Subir vuelo</summary>
@@ -84,6 +100,12 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   const buttons = Array.from(root.querySelectorAll("button"));
   const linkButton = webOdm.querySelector("button")!;
 
+  // Botones 2D/3D
+  const btn2D = root.querySelector<HTMLButtonElement>("#btn-2d")!;
+  const btn3D = root.querySelector<HTMLButtonElement>("#btn-3d")!;
+  const linesVisibleLabel = root.querySelector<HTMLElement>("#lines-visible-label")!;
+  const linesAlwaysVisibleCheckbox = root.querySelector<HTMLInputElement>("#lines-always-visible")!;
+
   let project: Project | undefined;
   let viewer: ReturnType<typeof createViewer> | undefined;
   let previousEpsg: number | null | undefined;
@@ -93,6 +115,7 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   let busy = true;
   let syncPending = false;
   let tasksLoading = false;
+  let currentMode: "2D" | "3D" = "2D";
 
   signal.addEventListener("abort", () => {
     window.clearTimeout(pollTimer);
@@ -108,6 +131,13 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   function updateButtons(): void {
     for (const button of buttons) button.disabled = busy || syncPending;
     linkButton.disabled ||= !tasks.value;
+    // Los botones de modo no se bloquean con busy/syncPending, pero sí sin visor o sin relieve
+    btn2D.disabled = !viewer;
+    btn3D.disabled = !viewer || !hasRelief(project);
+  }
+
+  function hasRelief(proj: Project | undefined): boolean {
+    return !!(proj?.assets?.dtm || proj?.assets?.dsm);
   }
 
   function displayWarnings(codes: string[]): void {
@@ -134,13 +164,20 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
       epsg.value = next.epsg?.toString() ?? "";
     }
 
+    // Actualizar disponibilidad del botón 3D según assets
+    btn3D.disabled = !viewer || !hasRelief(next);
+
     if (viewer && next.assets.ortho && next.bounds_wgs84) {
       const bounds = next.bounds_wgs84.join(",");
       if (refreshOrtho || bounds !== orthoBounds) {
         showOrtho(viewer, id, next.bounds_wgs84);
         orthoBounds = bounds;
+        // Un DTM nuevo (ortofoto reemplazada o procesamiento terminado) invalida las alturas cacheadas
+        if (currentMode === "3D" && hasRelief(next)) refreshTerrain(viewer, id);
       }
     }
+    // Si el relieve desapareció estando en 3D, volver a 2D
+    if (currentMode === "3D" && !hasRelief(next)) setMode("2D");
 
     const latest = next.designs.at(-1);
     if (!latest || latest.version === designVersion) return;
@@ -272,6 +309,29 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
     } finally {
       tasksLoading = false;
       updateButtons();
+    }
+  });
+
+  function setMode(mode: "2D" | "3D"): void {
+    if (!viewer || currentMode === mode) return;
+    currentMode = mode;
+    const is3D = mode === "3D";
+    setViewMode(viewer, mode, id, linesAlwaysVisibleCheckbox.checked, project?.bounds_wgs84 ?? null);
+    btn3D.setAttribute("aria-pressed", String(is3D));
+    btn2D.setAttribute("aria-pressed", String(!is3D));
+    btn3D.classList.toggle("active", is3D);
+    btn2D.classList.toggle("active", !is3D);
+    linesVisibleLabel.hidden = !is3D;
+    map.setAttribute("aria-label", is3D ? "Visor 3D" : "Visor 2D");
+  }
+
+  btn2D.addEventListener("click", () => setMode("2D"));
+  btn3D.addEventListener("click", () => setMode("3D"));
+
+  // Listener interruptor "Líneas siempre visibles"
+  linesAlwaysVisibleCheckbox.addEventListener("change", () => {
+    if (viewer && currentMode === "3D") {
+      setLinesAlwaysVisible(viewer, linesAlwaysVisibleCheckbox.checked);
     }
   });
 

@@ -30,6 +30,11 @@ progress { width: 100%; }
 details, fieldset { margin: 0 0 0.65rem; padding: 0.45rem 0.65rem; min-width: 0; }
 summary, legend { font-weight: 600; }
 summary, button, .layers label { cursor: pointer; }
+.view-mode-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.65rem; }
+.btn-mode { background: #e0ece8; color: #13634f; border: 1px solid #aac9be; padding: 0.25rem 0.65rem; }
+.btn-mode.active, .btn-mode[aria-pressed="true"] { background: #13634f; color: white; border-color: #13634f; }
+.btn-mode:disabled { opacity: 0.55; cursor: default; }
+.lines-visible-label { display: flex; align-items: center; gap: 0.3rem; font-size: 0.875rem; width: 100%; }
 form { display: grid; gap: 0.65rem; }
 details form { margin-top: 0.65rem; }
 form label { display: grid; gap: 0.25rem; }

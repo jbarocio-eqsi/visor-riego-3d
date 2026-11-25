@@ -1,12 +1,12 @@
 import json
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
 from io import BufferedReader
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, ContextManager
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -97,7 +97,7 @@ class WebODMClient:
         method: str,
         path: str,
         *,
-        upload_files: Callable[[], ContextManager[UploadFiles]] | None = None,
+        upload_files: Callable[[], AbstractContextManager[UploadFiles]] | None = None,
         **kwargs: Any,
     ) -> Iterator[httpx.Response]:
         token = self._token or self._authenticate()

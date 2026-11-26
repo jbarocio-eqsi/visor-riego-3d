@@ -1,7 +1,9 @@
 import {
+  ArcType,
   BoundingSphere,
   Cartesian2,
   Cartesian3,
+  Cartographic,
   Color,
   ColorMaterialProperty,
   ConstantProperty,
@@ -20,6 +22,7 @@ import {
   Resource,
   SceneMode,
   sampleTerrain,
+  sampleTerrainMostDetailed,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -27,7 +30,13 @@ import {
 import type { FeatureCollection, GeoJsonProperties } from "geojson";
 import type { Bounds } from "./api";
 import { groupByLayer, styleFor } from "./layers";
+import { densify, distanceMeters, smoothProfile, type LonLat } from "./profile";
 import { createTerrainProvider } from "./terrain";
+
+const LINE_OFFSET_METERS = 0.3;
+// El proveedor local no publica un nivel máximo. En z19 su malla de 65 nodos
+// tiene una separación de unos 1.2 m en el ecuador, suficiente para el paso de 2 m.
+const LINE_TERRAIN_LEVEL = 19;
 
 let layers = new Map<string, GeoJsonDataSource>();
 const orthoLayers = new WeakMap<Viewer, ImageryLayer>();
@@ -143,6 +152,32 @@ function frame3D(viewer: Viewer, rectangle: Rectangle): void {
   );
 }
 
+async function fitDesignLine(viewer: Viewer, line: PolylineGraphics, current: Map<string, GeoJsonDataSource>): Promise<void> {
+  const positions: Cartesian3[] = line.positions?.getValue(viewer.clock.currentTime) ?? [];
+  if (positions.length < 2) return;
+  const coords = densify(positions.map((position): LonLat => {
+    const point = Cartographic.fromCartesian(position);
+    return [CesiumMath.toDegrees(point.longitude), CesiumMath.toDegrees(point.latitude)];
+  }));
+  const points = coords.map(([lon, lat]) => Cartographic.fromDegrees(lon, lat));
+  const provider = viewer.terrainProvider;
+  const sampled = provider.availability
+    ? await sampleTerrainMostDetailed(provider, points)
+    : await sampleTerrain(provider, LINE_TERRAIN_LEVEL, points);
+  if (viewer.isDestroyed() || !viewIs3D.get(viewer) || layers !== current || viewer.terrainProvider !== provider) return;
+  const heights = sampled.map(point => point.height);
+  if (heights.length !== coords.length || !heights.every(Number.isFinite)) return;
+  const distances = [0];
+  for (let i = 1; i < coords.length; i++) {
+    distances.push(distances[i - 1] + distanceMeters(coords[i - 1], coords[i]));
+  }
+  const smooth = smoothProfile(distances, heights);
+  line.positions = new ConstantProperty(sampled.map((point, i) =>
+    Cartesian3.fromRadians(point.longitude, point.latitude, smooth[i] + LINE_OFFSET_METERS)));
+  line.arcType = new ConstantProperty(ArcType.NONE);
+  line.clampToGround = new ConstantProperty(false);
+}
+
 export function showDesign(viewer: Viewer, collection: FeatureCollection): void {
   lastDesign.set(viewer, collection);
   const visibility = new Map<string, boolean>();
@@ -184,6 +219,11 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
           entity.polyline.material = new ColorMaterialProperty(color);
           if (is3D) {
             entity.polyline.clampToGround = new ConstantProperty(true);
+            if (feature.geometry?.type === "LineString" || feature.geometry?.type === "MultiLineString") {
+              void fitDesignLine(viewer, entity.polyline, current).catch(() => {
+                // Ante un fallo se conserva la línea pegada al terreno.
+              });
+            }
           }
         }
         if (entity.polygon && style.fill) {

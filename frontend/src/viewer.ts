@@ -19,6 +19,7 @@ import {
   Rectangle,
   Resource,
   SceneMode,
+  sampleTerrain,
   UrlTemplateImageryProvider,
   VerticalOrigin,
   Viewer,
@@ -33,6 +34,7 @@ const orthoLayers = new WeakMap<Viewer, ImageryLayer>();
 const viewerErrors = new WeakMap<Viewer, HTMLElement>();
 const viewIs3D = new WeakMap<Viewer, boolean>();
 const lastDesign = new WeakMap<Viewer, FeatureCollection>();
+const frameRequests = new WeakMap<Viewer, number>();
 
 export function createViewer(el: HTMLElement): Viewer {
   Ion.defaultAccessToken = "";
@@ -114,13 +116,31 @@ export function showOrtho(viewer: Viewer, projectId: number, bounds: Bounds): vo
 
 /**
  * Encuadra el rectángulo con la cámara inclinada 45° orbitando su centro, a distancia proporcional a su tamaño.
+ * La altura del centro se toma del terreno (asíncrono); si no se puede muestrear, se usa 0.
+ * Si mientras tanto el visor sale de 3D, se destruye o llega otra petición, no mueve la cámara.
  */
 function frame3D(viewer: Viewer, rectangle: Rectangle): void {
-  const sphere = BoundingSphere.fromRectangle3D(rectangle);
-  viewer.camera.flyToBoundingSphere(sphere, {
-    duration: 0,
-    offset: new HeadingPitchRange(0, CesiumMath.toRadians(-45), sphere.radius * 2.5),
-  });
+  const center = Rectangle.center(rectangle);
+  const radius = BoundingSphere.fromRectangle3D(rectangle).radius;
+  const request = (frameRequests.get(viewer) ?? 0) + 1;
+  frameRequests.set(viewer, request);
+
+  const fly = (height: number): void => {
+    if (viewer.isDestroyed() || !viewIs3D.get(viewer) || frameRequests.get(viewer) !== request) return;
+    const sphere = new BoundingSphere(Cartesian3.fromRadians(center.longitude, center.latitude, height), radius);
+    viewer.camera.flyToBoundingSphere(sphere, {
+      duration: 0,
+      offset: new HeadingPitchRange(0, CesiumMath.toRadians(-45), radius * 2.5),
+    });
+  };
+
+  sampleTerrain(viewer.terrainProvider, 14, [center]).then(
+    (sampled) => {
+      const height = sampled[0]?.height;
+      fly(typeof height === "number" && Number.isFinite(height) ? height : 0);
+    },
+    () => fly(0),
+  );
 }
 
 export function showDesign(viewer: Viewer, collection: FeatureCollection): void {

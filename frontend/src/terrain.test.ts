@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeTerrainRgb, resampleHeights } from "./terrain";
+import { decodeTerrainRgb, flatHeights, meanHeight, resampleHeights } from "./terrain";
 
 describe("decodeTerrainRgb", () => {
   it("(0,0,0) da -10000 m", () => {
@@ -66,5 +66,38 @@ describe("resampleHeights", () => {
     for (let row = 0; row < 3; row++) {
       expect(Array.from(heights.subarray(row * 4, (row + 1) * 4))).toEqual([0, 2, 5, 7]);
     }
+  });
+});
+
+describe("meanHeight", () => {
+  it("calcula la media aritmética conocida", () => {
+    expect(meanHeight(new Float32Array([1, 2, 3, 6]))).toBeCloseTo(3, 5);
+  });
+
+  it("un arreglo vacío da 0", () => {
+    expect(meanHeight(new Float32Array(0))).toBe(0);
+  });
+
+  it("si la media no es finita da 0", () => {
+    expect(meanHeight(new Float32Array([1, NaN, 3]))).toBe(0);
+    expect(meanHeight(new Float32Array([Infinity, 1]))).toBe(0);
+  });
+});
+
+describe("flatHeights", () => {
+  it("devuelve un arreglo del tamaño width*height", () => {
+    const flat = flatHeights(65, 65, 1500);
+    expect(flat).toBeInstanceOf(Float32Array);
+    expect(flat).toHaveLength(65 * 65);
+  });
+
+  it("todas las alturas valen el valor indicado", () => {
+    const flat = flatHeights(4, 3, 1500);
+    expect(flat.every(value => value === 1500)).toBe(true);
+  });
+
+  it("un valor no finito se sustituye por 0", () => {
+    expect(flatHeights(2, 2, NaN).every(value => value === 0)).toBe(true);
+    expect(flatHeights(2, 2, Infinity).every(value => value === 0)).toBe(true);
   });
 });

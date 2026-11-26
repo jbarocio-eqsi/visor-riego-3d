@@ -47,6 +47,13 @@ La subida se guarda temporalmente en el contenedor y luego se copia a `data/` pa
 
 Consulta los registros con `docker compose logs backend`.
 
+## Fases futuras
+
+- **Simulación de los chorros de los aspersores en 3D.** Cada aspersor del diseño mostrará su riego sobre el terreno:
+  - **Rotores:** una cortina de agua que gira alrededor del aspersor, con el alcance y el arco configurados en el diseño.
+  - **Aspersores fijos:** solo el arco de riego, sin movimiento.
+- Malla `.obj` a 3D Tiles, fichas de información y medición.
+
 ## Desarrollo y pruebas
 
 Para iniciar el backend, instala Python 3.13 y uv, y ejecuta desde `backend/`:

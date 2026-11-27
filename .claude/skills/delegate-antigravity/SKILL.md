@@ -5,7 +5,7 @@ description: Delega una tarea de programación o refactorización a Antigravity 
 
 # Delegar tarea a Antigravity (`agy`)
 
-> **DESHABILITADO (2026-11-25):** el usuario retiró Antigravity por falta de cuota de tokens. No uses este skill. Delega en Codex (`delegate-codex`); si Codex no tiene cuota, usa subagentes `haiku`. Ver «Regla de delegación vigente» en `CLAUDE.md`.
+> **DESHABILITADO (2026-11-25):** el usuario retiró Antigravity por falta de cuota de tokens. No uses este skill. Delega en Codex (`delegate-codex`); si Codex no tiene cuota, usa un subagente Sonnet. Ver «Regla de delegación vigente» en `CLAUDE.md`.
 
 Usa este skill cuando Claude Code actúe como orquestador y quiera asignar una tarea de implementación, refactorización, frontend o pruebas a **Antigravity (`agy`)** sin consumir cuota de Anthropic.
 

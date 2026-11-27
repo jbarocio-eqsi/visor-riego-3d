@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass
 from itertools import pairwise
@@ -68,11 +69,18 @@ def _entity_geometry(entity):
         return "Polygon", "area", max(rings, key=_ring_area, default=[]), {}
 
     if dxftype == "INSERT":
-        return "Point", "bloque", [entity.dxf.insert], {
+        extra = {
             "bloque": entity.dxf.name,
             "rotacion": entity.dxf.rotation,
             "atributos": {attrib.dxf.tag: attrib.dxf.text for attrib in entity.attribs},
         }
+        number = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+        match = re.search(rf"-({number})-({number})-{number}-{number}$", entity.dxf.name)
+        if match:
+            arc, distance = map(float, match.groups())
+            if 0 < arc <= 360 and math.isfinite(distance) and distance > 0:
+                extra.update(arco_grados=arc, alcance_m=round(distance * 0.3048, 2))
+        return "Point", "bloque", [entity.dxf.insert], extra
 
     if dxftype in {"TEXT", "MTEXT"}:
         label = entity.plain_text() if dxftype == "MTEXT" else entity.dxf.text

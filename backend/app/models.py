@@ -33,6 +33,20 @@ class Project(Base):
     )
 
 
+
+    sprinkler_types: Mapped[list[SprinklerType]] = relationship(cascade="all, delete-orphan")
+
+
+class SprinklerType(Base):
+    __tablename__ = "sprinkler_types"
+    __table_args__ = (UniqueConstraint("project_id", "scope", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    scope: Mapped[str]
+    key: Mapped[str]
+    tipo: Mapped[str]
+
 class DesignVersion(Base):
     __tablename__ = "design_versions"
     __table_args__ = (UniqueConstraint("project_id", "version"),)

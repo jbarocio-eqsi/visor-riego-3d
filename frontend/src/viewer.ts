@@ -1,8 +1,13 @@
 import {
   ArcType,
   BoundingSphere,
+  CallbackProperty,
+  Entity,
   Cartesian2,
   Cartesian3,
+  Matrix4,
+  Transforms,
+  PolygonHierarchy,
   Cartographic,
   Color,
   ColorMaterialProperty,
@@ -32,6 +37,7 @@ import type { Bounds } from "./api";
 import { groupByLayer, styleFor } from "./layers";
 import { densify, distanceMeters, smoothProfile, type LonLat } from "./profile";
 import { createTerrainProvider } from "./terrain";
+import { resolveSprinkler, resolveSector, isSprinklerPoint, curtainHeight, buildRotorMesh, sweepCenter, sweepWidth, jetPlan, findDripLines, dripBandWidth, dripOpacity, type SprinklerSetting } from "./sprinklers";
 
 const LINE_OFFSET_METERS = 0.3;
 // El proveedor local no publica un nivel máximo. En z19 su malla de 65 nodos
@@ -43,6 +49,7 @@ const orthoLayers = new WeakMap<Viewer, ImageryLayer>();
 const viewerErrors = new WeakMap<Viewer, HTMLElement>();
 const viewIs3D = new WeakMap<Viewer, boolean>();
 const lastDesign = new WeakMap<Viewer, FeatureCollection>();
+const sprinklerStates = new WeakMap<Viewer, { settings: SprinklerSetting[]; enabled: boolean; entities: Entity[]; spacing: number }>();
 const frameRequests = new WeakMap<Viewer, number>();
 
 export function createViewer(el: HTMLElement): Viewer {
@@ -275,6 +282,76 @@ export function showDesign(viewer: Viewer, collection: FeatureCollection): void 
   }
 }
 
+export function clearSprinklers(viewer: Viewer): void {
+  const state = sprinklerStates.get(viewer);
+  if (!state || viewer.isDestroyed()) return;
+  for (const entity of state.entities) viewer.entities.remove(entity);
+  state.entities = [];
+}
+
+export function updateSprinklers(viewer: Viewer, settings: SprinklerSetting[], enabled: boolean, spacing = sprinklerStates.get(viewer)?.spacing ?? 0.3): void {
+  clearSprinklers(viewer);
+  const state = { settings, enabled, spacing, entities: [] as Entity[] };
+  sprinklerStates.set(viewer, state);
+  const design = lastDesign.get(viewer);
+  if (!enabled || !viewIs3D.get(viewer) || !design) return;
+  if (settings.some(s => s.tipo === "goteo")) {
+    for (const coordinates of findDripLines(design)) {
+      if (coordinates.length < 2) continue;
+      state.entities.push(viewer.entities.add({ corridor: { positions: Cartesian3.fromDegreesArray(coordinates.flatMap(p => [p[0], p[1]])), heightReference: HeightReference.CLAMP_TO_GROUND, width: dripBandWidth(spacing), material: Color.fromCssColorString("#293e28").withAlpha(dripOpacity(spacing)) } }));
+    }
+  }
+  for (const feature of design.features) {
+    const props = feature.properties;
+    if (!isSprinklerPoint(props, feature.geometry?.type ?? "") || feature.geometry?.type !== "Point") continue;
+    const tipo = resolveSprinkler(settings, String(props?.bloque ?? ""), String(props?.handle ?? ""));
+    if (!tipo || tipo === "goteo") continue;
+    const [lon, lat] = feature.geometry.coordinates;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    const sector = resolveSector(props), origin = Cartographic.fromDegrees(lon, lat);
+    const ground = viewer.scene.globe.getHeight(origin) ?? 0;
+    const matrix = Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, ground));
+    const point = (angle: number, distance: number, radius: number) => {
+      const a = CesiumMath.toRadians(angle);
+      return Matrix4.multiplyByPoint(matrix, new Cartesian3(Math.cos(a) * distance, Math.sin(a) * distance, curtainHeight(radius, distance)), new Cartesian3());
+    };
+    const layer = typeof props?.capa === "string" ? props.capa : "Sin capa";
+    const visible = new CallbackProperty(() => layers.get(layer)?.show ?? true, false);
+    const addCurtain = (radius: number, angles: () => [number, number], cascade: boolean, sections = 1) => {
+      const radial = 12;
+      for (let k = 0; k < sections; k++) for (let j = 0; j < radial; j++) {
+        const hierarchy = new CallbackProperty(() => {
+          const [first, last] = angles(), start = first + (last - first) * k / sections, end = first + (last - first) * (k + 1) / sections, count = Math.max(1, Math.ceil((end - start) / 8));
+          const positions: Cartesian3[] = [];
+          for (let i = 0; i <= count; i++) positions.push(point(start + (end - start) * i / count, radius * j / radial, radius));
+          for (let i = count; i >= 0; i--) positions.push(point(start + (end - start) * i / count, radius * (j + 1) / radial, radius));
+          return new PolygonHierarchy(positions);
+        }, false);
+        const color = cascade ? new CallbackProperty(() => Color.fromCssColorString("#66bde5").withAlpha(0.25 + 0.15 * (0.5 + 0.5 * Math.sin(j * 2 - Date.now() / 250))), false) : Color.fromCssColorString("#66bde5").withAlpha(0.32);
+        state.entities.push(viewer.entities.add({ polygon: { show: visible, hierarchy, perPositionHeight: true, material: new ColorMaterialProperty(color), arcType: ArcType.NONE } }));
+      }
+    };
+    if (tipo === "aspersor" || tipo === "inundador") addCurtain(sector.radius, () => [sector.start, sector.end], tipo === "inundador", Math.ceil((sector.end - sector.start) / 45));
+    else if (tipo === "rotor") {
+    const mesh = buildRotorMesh(sector.radius, 24);
+    const positions = new CallbackProperty(() => {
+      const angle = CesiumMath.toRadians(sweepCenter(sector, 8, Date.now() / 8000));
+      const result: Cartesian3[] = [];
+      for (let i = 0; i < mesh.positions.length; i += 6) {
+        const d = mesh.positions[i], height = mesh.positions[i + 5];
+        result.push(Matrix4.multiplyByPoint(matrix, new Cartesian3(Math.cos(angle) * d, Math.sin(angle) * d, height), new Cartesian3()));
+      }
+      return result;
+    }, false);
+    state.entities.push(viewer.entities.add({ wall: {
+      show: visible, positions, minimumHeights: Array(mesh.positions.length / 6).fill(ground),
+      material: new ColorMaterialProperty(Color.fromCssColorString("#66bde5").withAlpha(0.32)),
+    } }));
+  }
+    else for (const jet of jetPlan(sector.radius)) addCurtain(jet.radius, () => { const width = sweepWidth(sector, 2), center = sweepCenter(sector, width, Date.now() / 8000 + jet.phase); return [center - width / 2, center + width / 2]; }, false);
+  }
+}
+
 export function setLayerVisible(name: string, visible: boolean): void {
   const source = layers.get(name);
   if (source) source.show = visible;
@@ -316,6 +393,8 @@ export function setViewMode(
   }
   const collection = lastDesign.get(viewer);
   if (collection) showDesign(viewer, collection);
+  const sprinklerState = sprinklerStates.get(viewer);
+  if (sprinklerState) updateSprinklers(viewer, sprinklerState.settings, sprinklerState.enabled);
 }
 
 /**

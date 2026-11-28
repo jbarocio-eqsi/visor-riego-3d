@@ -1,7 +1,11 @@
+import type { FeatureCollection } from "geojson";
+import { hasDripLines, isSprinklerPoint, parseDripSpacing, sprinklerLabels, type SprinklerSetting, type SprinklerScope, type SprinklerType } from "../sprinklers";
 import { api, type Project } from "../api";
 import { groupByLayer } from "../layers";
 import {
   createViewer,
+  clearSprinklers,
+  updateSprinklers,
   refreshTerrain,
   setLayerVisible,
   setLinesAlwaysVisible,
@@ -74,6 +78,7 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
         </details>
         <ul class="warnings" aria-label="Advertencias del diseño" aria-live="polite" hidden></ul>
         <p class="skipped-entities" aria-live="polite" hidden></p>
+        <fieldset class="sprinkler-controls"><legend>Aspersores</legend><label><input type="checkbox" id="sprinkler-enabled"> Simular riego en 3D</label><div class="sprinkler-selectors"></div></fieldset>
         <fieldset>
           <legend>Capas del diseño</legend>
           <div class="layers"></div>
@@ -94,6 +99,8 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   const warnings = root.querySelector<HTMLElement>(".warnings")!;
   const skippedEntities = root.querySelector<HTMLElement>(".skipped-entities")!;
   const panel = root.querySelector<HTMLElement>(".layers")!;
+  const sprinklerPanel = root.querySelector<HTMLElement>(".sprinkler-selectors")!;
+  const sprinklerEnabled = root.querySelector<HTMLInputElement>("#sprinkler-enabled")!;
   const webOdm = root.querySelector<HTMLDetailsElement>("#webodm")!;
   const tasks = webOdm.querySelector("select")!;
   const webOdmStatus = webOdm.querySelector<HTMLElement>(".webodm-status")!;
@@ -106,6 +113,9 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
   const linesVisibleLabel = root.querySelector<HTMLElement>("#lines-visible-label")!;
   const linesAlwaysVisibleCheckbox = root.querySelector<HTMLInputElement>("#lines-always-visible")!;
 
+  let sprinklerSettings: SprinklerSetting[] = [];
+  let design: FeatureCollection | undefined;
+  let dripSpacing = 0.3;
   let project: Project | undefined;
   let viewer: ReturnType<typeof createViewer> | undefined;
   let previousEpsg: number | null | undefined;
@@ -119,8 +129,56 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
 
   signal.addEventListener("abort", () => {
     window.clearTimeout(pollTimer);
-    viewer?.destroy();
+    if (viewer) { clearSprinklers(viewer); viewer.destroy(); }
   }, { once: true });
+
+  function renderSprinklers(): void {
+    sprinklerPanel.replaceChildren();
+    if (!design) return;
+    if (!hasDripLines(design)) { const note = document.createElement("p"); note.textContent = "Goteo no disponible: no hay l?neas L-DRIP."; sprinklerPanel.append(note); }
+    if (hasDripLines(design) && sprinklerSettings.some(s => s.tipo === "goteo")) { const label = document.createElement("label"); label.textContent = "Espaciado entre emisores (m)"; const input = document.createElement("input"); input.type = "number"; input.min = "0.05"; input.step = "0.05"; input.value = String(dripSpacing); input.addEventListener("change", () => { dripSpacing = parseDripSpacing(input.value); input.value = String(dripSpacing); if (viewer) updateSprinklers(viewer, sprinklerSettings, sprinklerEnabled.checked, dripSpacing); }); label.append(input); sprinklerPanel.append(label); }
+    const blocks = new Map<string, Set<string>>();
+    for (const feature of design.features) {
+      const props = feature.properties;
+      if (!isSprinklerPoint(props, feature.geometry?.type ?? "") || typeof props?.bloque !== "string") continue;
+      if (!blocks.has(props.bloque)) blocks.set(props.bloque, new Set());
+      if (typeof props.handle === "string" && props.handle) blocks.get(props.bloque)!.add(props.handle);
+    }
+    const selector = (scope: SprinklerScope, key: string, title: string) => {
+      const label = document.createElement("label");
+      label.textContent = title;
+      const select = document.createElement("select");
+      select.add(new Option(scope === "bloque" ? "Sin tipo" : "Heredar del modelo", ""));
+      for (const [value, text] of Object.entries(sprinklerLabels)) { const option = new Option(text, value); if (value === "goteo" && !hasDripLines(design!)) option.disabled = true; select.add(option); }
+      select.value = sprinklerSettings.find(s => s.scope === scope && s.key === key)?.tipo ?? "";
+      select.addEventListener("change", async () => {
+        const value = select.value as SprinklerType | "";
+        select.disabled = true;
+        try {
+          if (value) await api.putSprinklerType(id, { scope, key, tipo: value }, signal);
+          else await api.deleteSprinklerType(id, scope, key, signal);
+          if (signal.aborted) return;
+          sprinklerSettings = sprinklerSettings.filter(s => s.scope !== scope || s.key !== key);
+          if (value) sprinklerSettings.push({ scope, key, tipo: value });
+          if (viewer) updateSprinklers(viewer, sprinklerSettings, sprinklerEnabled.checked);
+          renderSprinklers();
+        } catch (reason) { report(reason); if (!signal.aborted) renderSprinklers(); }
+      });
+      label.append(select);
+      return label;
+    };
+    for (const [block, handles] of blocks) {
+      const group = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = block;
+      group.append(summary, selector("bloque", block, "Modelo"));
+      for (const handle of handles) group.append(selector("individual", handle, `Aspersor ${handle}`));
+      sprinklerPanel.append(group);
+    }
+  }
+  sprinklerEnabled.addEventListener("change", () => {
+    if (viewer) updateSprinklers(viewer, sprinklerSettings, sprinklerEnabled.checked);
+  });
 
   function report(reason: unknown): void {
     if (signal.aborted) return;
@@ -184,7 +242,9 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
     displayWarnings(latest.warnings);
     const collection = await api.latestDesign(id, signal);
     if (signal.aborted) return;
-    if (viewer) showDesign(viewer, collection);
+    design = collection;
+    if (viewer) { showDesign(viewer, collection); updateSprinklers(viewer, sprinklerSettings, sprinklerEnabled.checked); }
+    renderSprinklers();
     const unchecked = new Set(Array.from(panel.querySelectorAll<HTMLInputElement>("input:not(:checked)"),
       (input) => input.value));
     panel.replaceChildren();
@@ -337,7 +397,8 @@ export async function showProject(root: HTMLElement, id: number, signal: AbortSi
 
   updateButtons();
   try {
-    const initial = await api.getProject(id, signal);
+    const [initial, settings] = await Promise.all([api.getProject(id, signal), api.sprinklerTypes(id, signal)]);
+    sprinklerSettings = settings;
     if (signal.aborted) return;
     layout.hidden = false;
     try {

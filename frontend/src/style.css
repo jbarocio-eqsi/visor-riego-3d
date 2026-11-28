@@ -68,3 +68,7 @@ button:disabled { opacity: 0.55; cursor: default; }
   .project-layout { grid-template-columns: minmax(0, 1fr); }
   .map { height: 65dvh; }
 }
+
+.sprinkler-selectors details { margin-top: 0.5rem; }
+.sprinkler-selectors label { display: block; margin: 0.35rem 0; }
+.sprinkler-selectors select { display: block; max-width: 100%; }

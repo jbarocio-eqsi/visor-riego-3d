@@ -1,3 +1,4 @@
+import type { SprinklerSetting, SprinklerScope } from "./sprinklers";
 import type { FeatureCollection } from "geojson";
 
 export type Bounds = [number, number, number, number];
@@ -41,6 +42,7 @@ async function request<T>(path: string, signal: AbortSignal, options?: RequestIn
     const detail = body?.detail;
     throw new Error(typeof detail === "string" ? detail : `Error de la API (${response.status})`);
   }
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 
@@ -53,6 +55,11 @@ function jsonPost(body: object): RequestInit {
 }
 
 export const api = {
+  sprinklerTypes: (id: number, signal: AbortSignal) => request<SprinklerSetting[]>(`/projects/${id}/sprinkler-types`, signal),
+  putSprinklerType: (id: number, setting: SprinklerSetting, signal: AbortSignal) =>
+    request<SprinklerSetting>(`/projects/${id}/sprinkler-types`, signal, { ...jsonPost(setting), method: "PUT" }),
+  deleteSprinklerType: (id: number, scope: SprinklerScope, key: string, signal: AbortSignal) =>
+    request<void>(`/projects/${id}/sprinkler-types?${new URLSearchParams({ scope, key })}`, signal, { method: "DELETE" }),
   listProjects: (signal: AbortSignal) => request<Project[]>("/projects", signal),
   createProject: (name: string, signal: AbortSignal) =>
     request<Project>("/projects", signal, jsonPost({ name })),

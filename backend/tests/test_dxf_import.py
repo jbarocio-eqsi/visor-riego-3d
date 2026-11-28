@@ -198,3 +198,68 @@ def test_true_color_used(tmp_path, make_dxf):
     path = make_dxf(tmp_path / "true-color.dxf", build)
     feature = dxf_to_geojson(path, 32614).geojson["features"][0]
     assert feature["properties"]["color"] == "#112233"
+
+
+def _coverage_props(tmp_path, make_dxf, shape, rotation=0.0, xscale=1.0, layer="L-SPRI-GOLF-COVG"):
+    def build(msp, doc):
+        block = doc.blocks.new("ASP-180-76.12-0-1")
+        shape(block, layer)
+        msp.add_blockref(
+            "ASP-180-76.12-0-1",
+            (500000, 2000000),
+            dxfattribs={"rotation": rotation, "xscale": xscale, "yscale": xscale},
+        )
+
+    path = make_dxf(tmp_path / "cov.dxf", build)
+    return dxf_to_geojson(path, 32614).geojson["features"][0]["properties"]
+
+
+def test_insert_coverage_arc(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_arc((0, 0), 23.2, 0, 180, dxfattribs={"layer": layer})
+    )
+    assert props["cobertura_radio_m"] == pytest.approx(23.2)
+    assert props["cobertura_inicio"] == pytest.approx(0)
+    assert props["cobertura_fin"] == pytest.approx(180)
+    assert props["arco_grados"] == 180
+    assert props["alcance_m"] == pytest.approx(23.2, abs=0.01)
+
+
+def test_insert_coverage_arc_adds_rotation_and_wraps(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_arc((0, 0), 10, 45, 135, dxfattribs={"layer": layer}),
+        rotation=300,
+    )
+    assert props["cobertura_inicio"] == pytest.approx(345)
+    assert props["cobertura_fin"] == pytest.approx(435)
+
+
+def test_insert_coverage_scaled(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_arc((0, 0), 10, 0, 90, dxfattribs={"layer": layer}),
+        xscale=2.0,
+    )
+    assert props["cobertura_radio_m"] == pytest.approx(20)
+
+
+def test_insert_coverage_full_circle(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_circle((0, 0), 7, dxfattribs={"layer": layer}), rotation=40
+    )
+    assert props["cobertura_radio_m"] == pytest.approx(7)
+    assert (props["cobertura_inicio"], props["cobertura_fin"]) == (0, 360)
+
+
+def test_insert_coverage_full_arc(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_arc((0, 0), 7, 0, 360, dxfattribs={"layer": layer})
+    )
+    assert (props["cobertura_inicio"], props["cobertura_fin"]) == (0, 360)
+
+
+def test_insert_without_coverage_layer_has_no_coverage(tmp_path, make_dxf):
+    props = _coverage_props(
+        tmp_path, make_dxf, lambda b, layer: b.add_arc((0, 0), 5, 0, 90, dxfattribs={"layer": "OTRA"})
+    )
+    assert "cobertura_radio_m" not in props
+    assert props["arco_grados"] == 180

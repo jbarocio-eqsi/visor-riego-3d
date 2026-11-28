@@ -15,6 +15,7 @@ from pyproj.exceptions import ProjError
 
 _CURVE_TYPES = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE"}
 _FLATTENING_DISTANCE = 0.05
+_COVERAGE_LAYER = "L-SPRI-GOLF-COVG"
 
 
 @dataclass
@@ -44,6 +45,35 @@ def _ring_area(vertices):
     return abs(
         sum(a.x * b.y - b.x * a.y for a, b in pairwise(offsets))
     ) / 2
+
+
+def _block_coverage(entity):
+    """Radio y arco de cobertura (capa COVG) de la definición del bloque, con la rotación aplicada."""
+    block = entity.doc.blocks.get(entity.dxf.name) if entity.doc else None
+    if block is None:
+        return {}
+    xscale = abs(entity.dxf.get("xscale", 1.0))
+    for shape in block:
+        if shape.dxf.layer != _COVERAGE_LAYER or shape.dxftype() not in {"ARC", "CIRCLE"}:
+            continue
+        radius = shape.dxf.radius * xscale
+        if not (math.isfinite(radius) and radius > 0):
+            continue
+        if shape.dxftype() == "ARC":
+            span = (shape.dxf.end_angle - shape.dxf.start_angle) % 360
+            if span == 0:
+                start, end = 0.0, 360.0
+            else:
+                start = (shape.dxf.start_angle + entity.dxf.rotation) % 360
+                end = start + span
+        else:
+            start, end = 0.0, 360.0
+        return {
+            "cobertura_radio_m": radius,
+            "cobertura_inicio": start,
+            "cobertura_fin": end,
+        }
+    return {}
 
 
 def _entity_geometry(entity):
@@ -80,6 +110,7 @@ def _entity_geometry(entity):
             arc, distance = map(float, match.groups())
             if 0 < arc <= 360 and math.isfinite(distance) and distance > 0:
                 extra.update(arco_grados=arc, alcance_m=round(distance * 0.3048, 2))
+        extra.update(_block_coverage(entity))
         return "Point", "bloque", [entity.dxf.insert], extra
 
     if dxftype in {"TEXT", "MTEXT"}:

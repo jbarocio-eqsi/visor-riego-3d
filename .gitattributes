@@ -2,3 +2,4 @@
 *.sh text eol=lf
 *.tif binary
 *.dxf binary
+frontend/export-static/* text eol=crlf

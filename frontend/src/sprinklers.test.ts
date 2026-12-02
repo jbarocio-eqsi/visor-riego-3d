@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { FeatureCollection } from "geojson";
 import {
   buildCurtainMesh, buildRotorMesh, curtainHeight, DRIP_LAYER_PATTERN, dripBandWidth, dripOpacity, findDripLines, hasDripLines,
@@ -67,6 +67,16 @@ describe("aspersores", () => {
     expect(Math.max(...zs)).toBeGreaterThan(2);
   });
 
+  it("malla sectorial respeta los ángulos de inicio y fin", () => {
+    const mesh = buildCurtainMesh(10, 30, 120, 6, 8);
+    const point = (angular: number) => mesh.positions.slice((angular * 9 + 8) * 3, (angular * 9 + 8) * 3 + 3);
+    for (const [index, angle] of [[0, 30], [6, 120]]) {
+      const [x, y, z] = point(index);
+      expect(Math.atan2(y, x) * 180 / Math.PI).toBeCloseTo(angle);
+      expect(z).toBeCloseTo(0);
+    }
+    expect(mesh.positions[2]).toBeCloseTo(0.3);
+  });
   it("rotor: el borde nunca sale del arco", () => {
     const sector = { start: 0, end: 180, radius: 10 };
     const half = sweepWidth(sector, 8) / 2;

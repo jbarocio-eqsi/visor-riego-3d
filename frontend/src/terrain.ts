@@ -51,13 +51,31 @@ export function resampleHeights(
   return heights;
 }
 
+/** Remuestrea la porción de una tesela ancestro correspondiente a un descendiente. */
+export function resampleAncestor(rgba: Uint8ClampedArray, size: number, width: number, height: number, x: number, y: number, levels: number): Float32Array {
+  if (levels <= 0) return resampleHeights(rgba, size, width, height);
+  const scale = 2 ** levels;
+  const offsetX = x % scale, offsetY = y % scale;
+  const result = new Float32Array(width * height);
+  for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
+    const sx = (offsetX + col / Math.max(1, width - 1)) / scale * (size - 1);
+    const sy = (offsetY + row / Math.max(1, height - 1)) / scale * (size - 1);
+    const x0 = Math.floor(sx), y0 = Math.floor(sy), x1 = Math.min(x0 + 1, size - 1), y1 = Math.min(y0 + 1, size - 1);
+    const at = (px: number, py: number) => { const i = (py * size + px) * 4; return decodeTerrainRgb(rgba[i]!, rgba[i + 1]!, rgba[i + 2]!); };
+    const dx = sx - x0, dy = sy - y0;
+    result[row * width + col] = (at(x0, y0) * (1 - dx) + at(x1, y0) * dx) * (1 - dy) + (at(x0, y1) * (1 - dx) + at(x1, y1) * dx) * dy;
+  }
+  return result;
+}
+
 /**
  * Crea un CustomHeightmapTerrainProvider que consume las teselas terrain-RGB
  * del backend para el proyecto dado. Ante errores o 404 rellena la tesela con
  * la altura media de la última tesela válida (0 si aún no hay ninguna).
  */
 export function createTerrainProvider(
-  projectId: number
+  projectId: number | ((z: number, x: number, y: number) => string),
+  maximumLevel?: number
 ): CustomHeightmapTerrainProvider {
   const size = 256;
   const width = 65;
@@ -71,7 +89,9 @@ export function createTerrainProvider(
     tilingScheme: new WebMercatorTilingScheme(),
     callback: async (x: number, y: number, level: number) => {
       try {
-        const url = `/api/projects/${projectId}/terrain/${level}/${x}/${y}.png`;
+        const sourceLevel = maximumLevel === undefined ? level : Math.min(level, maximumLevel);
+        const levels = level - sourceLevel, scale = 2 ** levels;
+        const url = typeof projectId === "number" ? `/api/projects/${projectId}/terrain/${sourceLevel}/${Math.floor(x / scale)}/${Math.floor(y / scale)}.png` : projectId(sourceLevel, Math.floor(x / scale), Math.floor(y / scale));
         const response = await fetch(url);
         if (!response.ok) {
           // 404 u otro error: relleno con la altura de referencia
@@ -84,7 +104,7 @@ export function createTerrainProvider(
         ctx.drawImage(bitmap, 0, 0, size, size);
         bitmap.close();
         const { data } = ctx.getImageData(0, 0, size, size);
-        const heights = resampleHeights(data, size, width, height);
+        const heights = levels ? resampleAncestor(data, size, width, height, x, y, levels) : resampleHeights(data, size, width, height);
         const mean = meanHeight(heights);
         if (Number.isFinite(mean)) {
           fallbackHeight = mean;

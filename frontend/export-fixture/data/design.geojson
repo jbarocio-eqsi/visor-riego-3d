@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "LineString", "coordinates": [[-99.1004, 19.4997], [-99.0996, 19.4997], [-99.0990, 19.5002]] },
+      "properties": { "capa": "L-SPRI-PIPE", "kind": "linea", "color": "#00aaff" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-99.1000, 19.5000] },
+      "properties": { "capa": "L-SPRI-GOLF-SYMB", "kind": "bloque", "bloque": "ROTOR-A", "handle": "1A2B", "color": "#ffff00", "cobertura_radio_m": 15, "cobertura_inicio": 0, "cobertura_fin": 360 }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-99.0993, 19.5001] },
+      "properties": { "capa": "L-SPRI-GOLF-SYMB", "kind": "bloque", "bloque": "ROTOR-A", "handle": "1A2C", "color": "#ffff00", "cobertura_radio_m": 12, "cobertura_inicio": 0, "cobertura_fin": 180 }
+    }
+  ]
+}

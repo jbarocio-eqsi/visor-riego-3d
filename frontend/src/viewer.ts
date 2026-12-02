@@ -124,15 +124,16 @@ function showFicha(ficha: HTMLElement, properties: GeoJsonProperties | undefined
   }
 }
 
-export function showOrtho(viewer: Viewer, projectId: number, bounds: Bounds): void {
+export function showOrtho(viewer: Viewer, projectId: number | { url: string; minimumLevel: number; maximumLevel: number }, bounds: Bounds): void {
   const rectangle = Rectangle.fromDegrees(...bounds);
   const oldLayer = orthoLayers.get(viewer);
   if (oldLayer) viewer.imageryLayers.remove(oldLayer);
   const provider = new UrlTemplateImageryProvider({
-    url: new Resource({
+    url: typeof projectId === "number" ? new Resource({
       url: `/api/projects/${projectId}/ortho/tiles/{z}/{x}/{y}.png`,
       queryParameters: { v: Date.now() },
-    }),
+    }) : projectId.url,
+    ...(typeof projectId === "number" ? {} : { minimumLevel: projectId.minimumLevel, maximumLevel: projectId.maximumLevel }),
     rectangle,
   });
   orthoLayers.set(viewer, viewer.imageryLayers.addImageryProvider(provider));
@@ -411,7 +412,7 @@ export function setLayerVisible(name: string, visible: boolean): void {
 export function setViewMode(
   viewer: Viewer,
   mode: "2D" | "3D",
-  projectId: number,
+  projectId: number | { url: (z: number, x: number, y: number) => string; maximumLevel: number } | null,
   linesAlwaysVisible: boolean,
   bounds: Bounds | null = null
 ): void {
@@ -420,7 +421,7 @@ export function setViewMode(
   if (mode === "3D") {
     viewer.scene.morphTo3D(0);
     // Cargar el terrain provider del proyecto
-    const provider = createTerrainProvider(projectId);
+    const provider = projectId === null ? new EllipsoidTerrainProvider() : typeof projectId === "number" ? createTerrainProvider(projectId) : createTerrainProvider(projectId.url, projectId.maximumLevel);
     viewer.terrainProvider = provider;
     // Profundidad contra terreno: false → líneas siempre visibles
     viewer.scene.globe.depthTestAgainstTerrain = !linesAlwaysVisible;
@@ -435,7 +436,7 @@ export function setViewMode(
   const collection = lastDesign.get(viewer);
   if (collection) showDesign(viewer, collection);
   const sprinklerState = sprinklerStates.get(viewer);
-  if (sprinklerState) updateSprinklers(viewer, sprinklerState.settings, sprinklerState.enabled);
+  if (sprinklerState) updateSprinklers(viewer, sprinklerState.settings, sprinklerState.enabled, sprinklerState.spacing);
 }
 
 /**

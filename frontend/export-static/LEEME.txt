@@ -1,0 +1,44 @@
+﻿VISOR DE RIEGO EN 3D
+====================
+
+Esta carpeta contiene el proyecto de riego listo para verse en 3D, sin instalar nada
+y sin conexión a internet.
+
+COMO ABRIRLO (Windows 10 u 11)
+------------------------------
+1. Si recibió la carpeta en un archivo ZIP, haga clic derecho en el ZIP y elija
+   "Extraer todo". No abra el visor desde dentro del ZIP.
+2. Abra la carpeta extraída y haga doble clic en "Abrir visor.bat".
+3. Se abrirá una ventana negra (el servidor local) y, unos segundos después, su
+   navegador mostrará el visor. Si el navegador no se abre solo, copie en él la
+   dirección que aparece en la ventana (por ejemplo http://localhost:8765/index.html).
+4. Mantenga la ventana negra abierta mientras use el visor. Para terminar,
+   ciérrela (o pulse Ctrl+C dentro de ella).
+
+Si Windows muestra un aviso de seguridad al abrir el archivo .bat, elija
+"Más información" y luego "Ejecutar de todas formas": el servidor solo responde
+en su propia computadora (localhost) y no envía datos a internet.
+
+QUE PUEDE HACER EN EL VISOR
+---------------------------
+- Moverse en 3D: arrastre para girar, rueda para acercar o alejar.
+- Prender y apagar capas con las casillas del panel izquierdo.
+- Activar "Simular riego en 3D" para ver los chorros de los aspersores.
+
+REQUISITOS
+----------
+- Windows 10 u 11 con PowerShell (ya incluido en Windows).
+- Un navegador moderno (Edge, Chrome o Firefox actualizados) con WebGL.
+- No necesita permisos de administrador.
+
+OTRA FORMA: PUBLICARLO EN INTERNET
+----------------------------------
+Puede subir el contenido completo de esta carpeta (tal cual, sin cambiar
+nombres ni estructura) a cualquier alojamiento web estático. El visor
+funciona desde cualquier subcarpeta del sitio.
+
+IMPORTANTE
+----------
+No abra "index.html" con doble clic: el navegador bloquea la lectura de los
+archivos de datos y el visor no cargará. Siempre use "Abrir visor.bat" o un
+servidor web.
